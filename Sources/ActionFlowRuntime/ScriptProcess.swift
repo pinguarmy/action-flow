@@ -25,8 +25,8 @@ final class ScriptProcess {
                 throw RuntimeError("Could not redirect script input and output.")
             }
         }
-        let arguments: [UnsafeMutablePointer<CChar>?] = ["/bin/zsh", "-f", "-c", script].map { strdup($0) }
-        let environment: [UnsafeMutablePointer<CChar>?] = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=\(NSHomeDirectory())", "LANG=en_US.UTF-8"].map { strdup($0) }
+        let arguments = ["/bin/zsh", "-f", "-c", script].map { (text: String) in strdup(text) }
+        let environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=\(NSHomeDirectory())", "LANG=en_US.UTF-8"].map { (text: String) in strdup(text) }
         defer { (arguments + environment).forEach { free($0) } }
         guard (arguments + environment).allSatisfy({ $0 != nil }) else {
             throw RuntimeError("Could not allocate the script process arguments.")
