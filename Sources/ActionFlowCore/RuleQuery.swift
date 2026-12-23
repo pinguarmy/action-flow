@@ -51,14 +51,14 @@ public struct RuleQuery: Sendable, Equatable {
         case .all: break
         case .enabled: if !rule.enabled { return false }
         case .disabled: if rule.enabled { return false }
-        case .invalid: if RuleValidator.validate(rule).isEmpty { return false }
+        case .invalid: if RuleValidator.isValid(rule) { return false }
         }
         return true
     }
 
     private func fieldsContainText(_ rule: AutomationRule) -> Bool {
         rule.name.localizedCaseInsensitiveContains(text) ||
-            rule.group.localizedCaseInsensitiveContains(text) || rule.trigger.summary.localizedCaseInsensitiveContains(text)
+            rule.group.localizedCaseInsensitiveContains(text) || rule.trigger.summary.english.localizedCaseInsensitiveContains(text)
     }
 
     /// Preserve user-written names exactly, including whitespace and the empty group.

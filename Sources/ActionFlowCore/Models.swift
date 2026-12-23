@@ -91,19 +91,30 @@ public struct Trigger: Codable, Equatable, Sendable {
         passThrough = try values.decodeIfPresent(Bool.self, forKey: .passThrough) ?? false
     }
 
-    public var summary: String {
+    public var summary: LocalizableMessage {
+        let keys = modifiers.displayString
         switch kind {
-        case .shortcut: return "\(modifiers.displayString)\(KeyCodeLabel.label(for: keyCode))"
-        case .doubleShortcut: return "\(modifiers.displayString)\(KeyCodeLabel.label(for: keyCode)) × 2"
+        case .shortcut: return KeyCodeLabel.chord(keyCode: keyCode, modifiers: modifiers)
+        case .doubleShortcut: return LocalizableMessage("%@ × 2", .message(KeyCodeLabel.chord(keyCode: keyCode, modifiers: modifiers)))
         case .mouseButton:
             let buttonLabel = mouseButton == Int.max ? String(mouseButton) : String(mouseButton + 1)
-            return "\(modifiers.displayString)Mouse button \(buttonLabel)"
-        case .scroll: return "\(modifiers.displayString)Scroll \(scrollDirection.title.lowercased())"
-        case .appActivated: return "App activates: \(appBundleIdentifier.isEmpty ? "Choose an app" : appBundleIdentifier)"
-        case .appLaunched: return "App launched: \(appBundleIdentifier.isEmpty ? "Choose an app" : appBundleIdentifier)"
-        case .appTerminated: return "App terminated: \(appBundleIdentifier.isEmpty ? "Choose an app" : appBundleIdentifier)"
-        case .interval: return "Every \(intervalSeconds.formatted()) seconds"
+            return LocalizableMessage("%@Mouse button %@", .text(keys), .text(buttonLabel))
+        case .scroll:
+            switch scrollDirection {
+            case .up: return LocalizableMessage("%@Scroll up", .text(keys))
+            case .down: return LocalizableMessage("%@Scroll down", .text(keys))
+            case .left: return LocalizableMessage("%@Scroll left", .text(keys))
+            case .right: return LocalizableMessage("%@Scroll right", .text(keys))
+            }
+        case .appActivated: return LocalizableMessage("App activates: %@", appArgument)
+        case .appLaunched: return LocalizableMessage("App launched: %@", appArgument)
+        case .appTerminated: return LocalizableMessage("App terminated: %@", appArgument)
+        case .interval: return LocalizableMessage("Every %@ seconds", .text(intervalSeconds.formatted()))
         }
+    }
+
+    private var appArgument: LocalizableMessage.Argument {
+        appBundleIdentifier.isEmpty ? .message("Choose an app") : .text(appBundleIdentifier)
     }
 }
 
@@ -124,24 +135,6 @@ public struct RuleConditions: Codable, Equatable, Sendable {
 
     static func normalized(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-}
-
-public enum ActionKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case window, keyboardShortcut, insertText, openURL, launchApp, delay, notification, shellScript, menuCommand
-    public var id: String { rawValue }
-    public var title: String {
-        switch self {
-        case .window: return "Move or resize window"
-        case .keyboardShortcut: return "Send keyboard shortcut"
-        case .insertText: return "Insert text"
-        case .openURL: return "Open URL"
-        case .launchApp: return "Launch app"
-        case .delay: return "Wait"
-        case .notification: return "Show notification"
-        case .shellScript: return "Run shell script"
-        case .menuCommand: return "Run menu command"
-        }
     }
 }
 
@@ -192,42 +185,6 @@ public enum WindowOperation: String, Codable, CaseIterable, Identifiable, Sendab
     }
 }
 
-public struct AutomationAction: Codable, Equatable, Identifiable, Sendable {
-    public var id: UUID
-    public var kind: ActionKind
-    public var text: String
-    public var keyCode: UInt16
-    public var modifiers: ModifierKeys
-    public var windowOperation: WindowOperation
-    public var delaySeconds: Double
-
-    public init(id: UUID = UUID(), kind: ActionKind = .window, text: String = "",
-                keyCode: UInt16 = 0, modifiers: ModifierKeys = [.command],
-                windowOperation: WindowOperation = .leftHalf, delaySeconds: Double = 1) {
-        self.id = id
-        self.kind = kind
-        self.text = text
-        self.keyCode = keyCode
-        self.modifiers = modifiers
-        self.windowOperation = windowOperation
-        self.delaySeconds = delaySeconds
-    }
-
-    public var summary: String {
-        switch kind {
-        case .window: return windowOperation.title
-        case .keyboardShortcut: return "Send \(modifiers.displayString)\(KeyCodeLabel.label(for: keyCode))"
-        case .insertText: return "Insert \(text.count) characters"
-        case .openURL: return "Open \(text.prefix(100))"
-        case .launchApp: return "Launch \(text.prefix(100))"
-        case .delay: return "Wait \(delaySeconds.formatted()) seconds"
-        case .notification: return String(text.prefix(100))
-        case .shellScript: return "Run shell script (requires opt-in)"
-        case .menuCommand: return "Run a menu command by exact titles (titles hidden)"
-        }
-    }
-}
-
 public struct AutomationRule: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
@@ -241,7 +198,7 @@ public struct AutomationRule: Codable, Equatable, Identifiable, Sendable {
     public init(id: UUID = UUID(), name: String = "New rule", enabled: Bool = false,
                 group: String = "My rules", trigger: Trigger = Trigger(),
                 conditions: RuleConditions = RuleConditions(),
-                actions: [AutomationAction] = [AutomationAction()], cooldown: Double = 0.5) {
+                actions: [AutomationAction] = [AutomationAction(.window(.leftHalf))], cooldown: Double = 0.5) {
         self.id = id
         self.name = name
         self.enabled = enabled
@@ -256,14 +213,14 @@ public struct AutomationRule: Codable, Equatable, Identifiable, Sendable {
         [
             AutomationRule(name: "Window to left half", group: "Window management",
                            trigger: Trigger(keyCode: 123),
-                           actions: [AutomationAction(windowOperation: .leftHalf)]),
+                           actions: [AutomationAction(.window(.leftHalf))]),
             AutomationRule(name: "Window to right half", group: "Window management",
                            trigger: Trigger(keyCode: 124),
-                           actions: [AutomationAction(windowOperation: .rightHalf)]),
+                           actions: [AutomationAction(.window(.rightHalf))]),
             AutomationRule(name: "Focus workspace", group: "Getting started",
                            trigger: Trigger(keyCode: 3),
-                           actions: [AutomationAction(windowOperation: .maximize),
-                                     AutomationAction(kind: .notification, text: "Your workspace is ready.")])
+                           actions: [AutomationAction(.window(.maximize)),
+                                     AutomationAction(.notification("Your workspace is ready."))])
         ]
     }
 }
@@ -280,19 +237,24 @@ public struct Configuration: Codable, Equatable, Sendable {
     public var automationEnabled: Bool
     public var allowScripts: Bool
     public var launchAtLogin: Bool
+    /// `false` turns automation off when the Mac sleeps or the user session changes, until it is resumed
+    /// by hand. `true` only suspends it: rules can run again once the session is active and unlocked.
+    public var resumeAfterInterruption: Bool
 
     public init(schemaVersion: Int = Configuration.currentSchemaVersion,
                 rules: [AutomationRule] = AutomationRule.exampleRules,
-                automationEnabled: Bool = false, allowScripts: Bool = false, launchAtLogin: Bool = false) {
+                automationEnabled: Bool = false, allowScripts: Bool = false, launchAtLogin: Bool = false,
+                resumeAfterInterruption: Bool = false) {
         self.schemaVersion = schemaVersion
         self.rules = rules
         self.automationEnabled = automationEnabled
         self.allowScripts = allowScripts
         self.launchAtLogin = launchAtLogin
+        self.resumeAfterInterruption = resumeAfterInterruption
     }
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, rules, automationEnabled, allowScripts, launchAtLogin
+        case schemaVersion, rules, automationEnabled, allowScripts, launchAtLogin, resumeAfterInterruption
     }
 
     public init(from decoder: Decoder) throws {
@@ -306,18 +268,23 @@ public struct Configuration: Codable, Equatable, Sendable {
         automationEnabled = try values.decodeIfPresent(Bool.self, forKey: .automationEnabled) ?? false
         allowScripts = try values.decodeIfPresent(Bool.self, forKey: .allowScripts) ?? false
         launchAtLogin = try values.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        resumeAfterInterruption = try values.decodeIfPresent(Bool.self, forKey: .resumeAfterInterruption) ?? false
     }
 
-    /// The oldest schema that can represent this configuration. Every action counts, whatever its kind,
-    /// because its window operation is always serialized and an older reader would fail to decode it.
+    /// The oldest schema that can represent this configuration.
     public var minimumSchemaVersion: Int {
-        var minimum = 1
-        for rule in rules {
-            for action in rule.actions {
-                minimum = max(minimum, action.windowOperation.introducedInSchema)
-            }
+        rules.lazy.flatMap(\.actions).reduce(1) { minimum, action in
+            guard case .window(let operation) = action.content else { return minimum }
+            return max(minimum, operation.introducedInSchema)
         }
-        return minimum
+    }
+
+    /// Turns off everything that lets rules, scripts or the app itself start without a new decision.
+    public mutating func revokeExecutionOptIns() {
+        automationEnabled = false
+        allowScripts = false
+        launchAtLogin = false
+        resumeAfterInterruption = false
     }
 
     /// A copy whose `schemaVersion` is `minimumSchemaVersion`: the form written to disk.
@@ -330,26 +297,34 @@ public struct Configuration: Codable, Equatable, Sendable {
 
 /// Physical ANSI key labels, not a keyboard-layout-dependent shortcut recorder.
 public enum KeyCodeLabel {
-    public static func label(for code: UInt16) -> String {
-        let labels: [UInt16: String] = [
-            0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V",
-            11: "B", 12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 18: "1", 19: "2",
-            20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9", 26: "7", 27: "−", 28: "8",
-            29: "0", 30: "]", 31: "O", 32: "U", 33: "[", 34: "I", 35: "P", 36: "Return",
-            37: "L", 38: "J", 39: "'", 40: "K", 41: ";", 42: "\\", 43: ",", 44: "/", 45: "N",
-            46: "M", 47: ".", 48: "Tab", 49: "Space", 50: "`", 51: "Delete", 53: "Escape",
-            96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9", 103: "F11",
-            109: "F10", 111: "F12", 115: "Home", 116: "Page Up", 117: "Forward Delete",
-            118: "F4", 119: "End", 120: "F2", 121: "Page Down", 122: "F1",
-            123: "←", 124: "→", 125: "↓", 126: "↑",
-            // Carbon HIToolbox kVK_* codes for extended function keys, Help, ISO § and the keypad.
-            10: "§", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
-            105: "F13", 106: "F16", 107: "F14", 113: "F15", 114: "Help",
-            65: "Keypad .", 67: "Keypad *", 69: "Keypad +", 71: "Keypad Clear", 75: "Keypad /",
-            76: "Keypad Enter", 78: "Keypad −", 81: "Keypad =",
-            82: "Keypad 0", 83: "Keypad 1", 84: "Keypad 2", 85: "Keypad 3", 86: "Keypad 4",
-            87: "Keypad 5", 88: "Keypad 6", 89: "Keypad 7", 91: "Keypad 8", 92: "Keypad 9"
-        ]
-        return labels[code] ?? "Key \(code)"
+    public static func label(for code: UInt16) -> LocalizableMessage {
+        if let label = labels[code] { return LocalizableMessage(stringLiteral: label) }
+        if let label = keypadLabels[code] { return LocalizableMessage("Keypad %@", .message(LocalizableMessage(stringLiteral: label))) }
+        return LocalizableMessage("Key %lld", .number(Int(code)))
     }
+
+    /// Modifier symbols followed by the key, such as `⌃⌥←`.
+    public static func chord(keyCode: UInt16, modifiers: ModifierKeys) -> LocalizableMessage {
+        LocalizableMessage("%@%@", .text(modifiers.displayString), .message(label(for: keyCode)))
+    }
+
+    private static let labels: [UInt16: String] = [
+        0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V",
+        11: "B", 12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 18: "1", 19: "2",
+        20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9", 26: "7", 27: "−", 28: "8",
+        29: "0", 30: "]", 31: "O", 32: "U", 33: "[", 34: "I", 35: "P", 36: "Return",
+        37: "L", 38: "J", 39: "'", 40: "K", 41: ";", 42: "\\", 43: ",", 44: "/", 45: "N",
+        46: "M", 47: ".", 48: "Tab", 49: "Space", 50: "`", 51: "Delete", 53: "Escape",
+        96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9", 103: "F11",
+        109: "F10", 111: "F12", 115: "Home", 116: "Page Up", 117: "Forward Delete",
+        118: "F4", 119: "End", 120: "F2", 121: "Page Down", 122: "F1",
+        123: "←", 124: "→", 125: "↓", 126: "↑",
+        // Carbon HIToolbox kVK_* codes for extended function keys, Help and ISO §.
+        10: "§", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
+        105: "F13", 106: "F16", 107: "F14", 113: "F15", 114: "Help"
+    ]
+    private static let keypadLabels: [UInt16: String] = [
+        65: ".", 67: "*", 69: "+", 71: "Clear", 75: "/", 76: "Enter", 78: "−", 81: "=",
+        82: "0", 83: "1", 84: "2", 85: "3", 86: "4", 87: "5", 88: "6", 89: "7", 91: "8", 92: "9"
+    ]
 }

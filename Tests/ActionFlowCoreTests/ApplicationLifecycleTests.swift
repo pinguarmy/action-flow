@@ -8,7 +8,7 @@ final class ApplicationLifecycleTests: XCTestCase {
 
     private func rule(_ kind: TriggerKind, cooldown: Double = 0.5) -> AutomationRule {
         AutomationRule(enabled: true, trigger: Trigger(kind: kind, appBundleIdentifier: eventApp),
-                       actions: [AutomationAction(kind: .delay, delaySeconds: 0)], cooldown: cooldown)
+                       actions: [AutomationAction(.delay(seconds: 0))], cooldown: cooldown)
     }
 
     func testLaunchAndTerminationMatchBackgroundEventIdentityNotForegroundTarget() {
@@ -31,7 +31,7 @@ final class ApplicationLifecycleTests: XCTestCase {
         XCTAssertTrue(scheduler.candidates(for: signal, rules: [rule], context: foreground, now: 1).isEmpty)
         let activated = ExecutionContext(processIdentifier: 200, bundleIdentifier: eventApp)
         XCTAssertEqual(scheduler.candidates(for: signal, rules: [rule], context: activated, now: 2).map(\.id), [rule.id])
-        XCTAssertTrue(rule.trigger.summary.hasPrefix("App activates:"))
+        XCTAssertTrue(rule.trigger.summary.english.hasPrefix("App activates:"))
     }
 
     func testLifecycleConditionsReferToForegroundAppNotEventSource() {
@@ -40,7 +40,7 @@ final class ApplicationLifecycleTests: XCTestCase {
             var rule = rule(kind)
             rule.conditions.appBundleIdentifiers = [foreground.bundleIdentifier]
             rule.conditions.excludedAppBundleIdentifiers = [eventApp]
-            XCTAssertTrue(RuleValidator.validate(rule).isEmpty)
+            XCTAssertTrue(ruleErrors(rule).isEmpty)
             let signal = TriggerSignal(kind: kind, appBundleIdentifier: eventApp)
             XCTAssertEqual(scheduler.candidates(for: signal, rules: [rule], context: foreground, now: 1).count, 1)
             let other = ExecutionContext(processIdentifier: 200, bundleIdentifier: "com.example.Other")
@@ -81,12 +81,12 @@ final class ApplicationLifecycleTests: XCTestCase {
     func testLifecycleRequiresValidIdentifierButNoInputMonitoring() {
         for kind in [TriggerKind.appActivated, .appLaunched, .appTerminated] {
             var rule = rule(kind)
-            XCTAssertTrue(RuleValidator.validate(rule).isEmpty)
+            XCTAssertTrue(ruleErrors(rule).isEmpty)
             XCTAssertTrue(RuleRequirements.capabilities(for: rule, automatic: true).isEmpty)
             XCTAssertTrue(RuleRequirements.capabilities(for: rule, automatic: false).isEmpty)
             for identifier in ["", "Safari", "com..app", "com.example/app"] {
                 rule.trigger.appBundleIdentifier = identifier
-                XCTAssertFalse(RuleValidator.validate(rule).isEmpty)
+                XCTAssertFalse(ruleErrors(rule).isEmpty)
             }
         }
     }
@@ -97,14 +97,14 @@ final class ApplicationLifecycleTests: XCTestCase {
             var second = rule(kind)
             first.conditions.appBundleIdentifiers = [foreground.bundleIdentifier]
             second.conditions.appBundleIdentifiers = [foreground.bundleIdentifier]
-            XCTAssertEqual(RuleValidator.conflicts(in: [first, second]).count, 1)
+            XCTAssertEqual(conflictMessages(in: [first, second]).count, 1)
             second.conditions.appBundleIdentifiers = ["com.example.Other"]
-            XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+            XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
             second.conditions = first.conditions
             second.trigger.appBundleIdentifier = "com.example.Other"
-            XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+            XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
         }
-        XCTAssertTrue(RuleValidator.conflicts(in: [rule(.appLaunched), rule(.appTerminated)]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [rule(.appLaunched), rule(.appTerminated)]).isEmpty)
     }
 
     func testExistingAutomaticEligibilityStillBlocksEditorAndMissingContext() {

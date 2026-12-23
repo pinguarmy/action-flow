@@ -62,7 +62,7 @@ final class RuleConflictTests: XCTestCase {
                 let first = enabled[firstIndex]
                 let second = enabled[secondIndex]
                 if referenceSameTrigger(first.trigger, second.trigger), referenceConditionsOverlap(first, second) {
-                    messages.append("\"\(first.name)\" and \"\(second.name)\" share \(first.trigger.summary) in overlapping apps.")
+                    messages.append("\"\(first.name)\" and \"\(second.name)\" share \(first.trigger.summary.english) in overlapping apps.")
                 }
             }
         }
@@ -98,9 +98,9 @@ final class RuleConflictTests: XCTestCase {
             var rules: [AutomationRule] = []
             for index in 0..<count { rules.append(randomRule(index, using: &generator)) }
             let expected = referenceConflicts(in: rules)
-            XCTAssertEqual(RuleValidator.conflicts(in: rules), expected, "Mismatch in generated set \(iteration)")
-            let pairs = RuleValidator.conflictPairs(in: rules)
-            XCTAssertEqual(pairs.map(\.message), expected, "Pair messages mismatch in generated set \(iteration)")
+            XCTAssertEqual(conflictMessages(in: rules), expected, "Mismatch in generated set \(iteration)")
+            let pairs = RuleValidator.conflicts(in: rules)
+            XCTAssertEqual(pairs.map(\.message.english), expected, "Pair messages mismatch in generated set \(iteration)")
             for pair in pairs {
                 let firstPosition = rules.firstIndex(where: { $0.id == pair.first.id })
                 let secondPosition = rules.firstIndex(where: { $0.id == pair.second.id })
@@ -126,43 +126,43 @@ final class RuleConflictTests: XCTestCase {
             AutomationRule(name: "B2", enabled: true, trigger: shortcutB),
             AutomationRule(name: "A3", enabled: true, trigger: shortcutA)
         ]
-        let pairs = RuleValidator.conflictPairs(in: rules).map { [$0.first.name, $0.second.name] }
+        let pairs = RuleValidator.conflicts(in: rules).map { [$0.first.name, $0.second.name] }
         XCTAssertEqual(pairs, [["A1", "A2"], ["A1", "A3"], ["B1", "B2"], ["A2", "A3"]])
-        XCTAssertEqual(RuleValidator.conflicts(in: rules), referenceConflicts(in: rules))
-        XCTAssertEqual(RuleValidator.conflicts(in: rules).first,
-                       "\"A1\" and \"A2\" share \(shortcutA.summary) in overlapping apps.")
+        XCTAssertEqual(conflictMessages(in: rules), referenceConflicts(in: rules))
+        XCTAssertEqual(conflictMessages(in: rules).first,
+                       "\"A1\" and \"A2\" share \(shortcutA.summary.english) in overlapping apps.")
     }
 
     func testShortcutAndDoubleShortcutWithSameChordConflict() {
         let single = AutomationRule(name: "Single", enabled: true, trigger: Trigger(kind: .shortcut, keyCode: 4, modifiers: [.command]))
         let double = AutomationRule(name: "Double", enabled: true, trigger: Trigger(kind: .doubleShortcut, keyCode: 4, modifiers: [.command]))
-        let pairs = RuleValidator.conflictPairs(in: [double, single])
+        let pairs = RuleValidator.conflicts(in: [double, single])
         XCTAssertEqual(pairs, [RuleConflict(first: double, second: single)])
-        XCTAssertEqual(RuleValidator.conflicts(in: [double, single]),
-                       ["\"Double\" and \"Single\" share \(double.trigger.summary) in overlapping apps."])
+        XCTAssertEqual(conflictMessages(in: [double, single]),
+                       ["\"Double\" and \"Single\" share \(double.trigger.summary.english) in overlapping apps."])
         let otherChord = AutomationRule(name: "Other", enabled: true, trigger: Trigger(kind: .doubleShortcut, keyCode: 4, modifiers: [.option]))
-        XCTAssertTrue(RuleValidator.conflicts(in: [single, otherChord]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [single, otherChord]).isEmpty)
     }
 
     func testNaNIntervalsNeverConflictButSignedZerosDo() {
         let nanFirst = AutomationRule(name: "NaN 1", enabled: true, trigger: Trigger(kind: .interval, intervalSeconds: .nan))
         let nanSecond = AutomationRule(name: "NaN 2", enabled: true, trigger: Trigger(kind: .interval, intervalSeconds: .nan))
+        XCTAssertTrue(conflictMessages(in: [nanFirst, nanSecond]).isEmpty)
         XCTAssertTrue(RuleValidator.conflicts(in: [nanFirst, nanSecond]).isEmpty)
-        XCTAssertTrue(RuleValidator.conflictPairs(in: [nanFirst, nanSecond]).isEmpty)
         let zero = AutomationRule(name: "Zero", enabled: true, trigger: Trigger(kind: .interval, intervalSeconds: 0))
         let negativeZero = AutomationRule(name: "Negative zero", enabled: true, trigger: Trigger(kind: .interval, intervalSeconds: -0.0))
-        XCTAssertEqual(RuleValidator.conflicts(in: [zero, negativeZero]), referenceConflicts(in: [zero, negativeZero]))
-        XCTAssertEqual(RuleValidator.conflicts(in: [zero, negativeZero]).count, 1)
+        XCTAssertEqual(conflictMessages(in: [zero, negativeZero]), referenceConflicts(in: [zero, negativeZero]))
+        XCTAssertEqual(conflictMessages(in: [zero, negativeZero]).count, 1)
     }
 
     func testDifferentApplicationTriggerKindsDoNotConflict() {
         let rules = [TriggerKind.appActivated, .appLaunched, .appTerminated].map {
             AutomationRule(name: $0.rawValue, enabled: true, trigger: Trigger(kind: $0, appBundleIdentifier: "com.apple.Safari"))
         }
-        XCTAssertTrue(RuleValidator.conflicts(in: rules).isEmpty)
+        XCTAssertTrue(conflictMessages(in: rules).isEmpty)
         let normalizedTwin = AutomationRule(name: "Twin", enabled: true,
                                             trigger: Trigger(kind: .appLaunched, appBundleIdentifier: " COM.Apple.Safari "))
-        XCTAssertEqual(RuleValidator.conflicts(in: rules + [normalizedTwin]).count, 1)
+        XCTAssertEqual(conflictMessages(in: rules + [normalizedTwin]).count, 1)
     }
 
     func testManyDistinctShortcutsHaveNoConflicts() {
@@ -174,7 +174,7 @@ final class RuleConflictTests: XCTestCase {
                                   modifiers: modifierChoices[index % modifierChoices.count])
             rules.append(AutomationRule(name: "Rule \(index)", enabled: true, trigger: trigger))
         }
-        XCTAssertTrue(RuleValidator.conflictPairs(in: rules).isEmpty)
         XCTAssertTrue(RuleValidator.conflicts(in: rules).isEmpty)
+        XCTAssertTrue(conflictMessages(in: rules).isEmpty)
     }
 }

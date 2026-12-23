@@ -166,9 +166,7 @@ final class ConfigurationHistoryTests: XCTestCase {
         defer { Darwin.close(descriptor) }
         XCTAssertEqual(flock(descriptor, LOCK_EX | LOCK_NB), 0)
         defer { _ = flock(descriptor, LOCK_UN) }
-        let expected = ConfigurationStoreError.invalidConfiguration([
-            "Snapshot history is busy. Try again after the other operation finishes."
-        ])
+        let expected = ConfigurationStoreError.snapshotHistoryBusy
         let start = ProcessInfo.processInfo.systemUptime
         XCTAssertThrowsError(try store.listSnapshots()) { XCTAssertEqual($0 as? ConfigurationStoreError, expected) }
         XCTAssertThrowsError(try store.createSnapshot(configuration: Configuration())) { XCTAssertEqual($0 as? ConfigurationStoreError, expected) }
@@ -176,6 +174,27 @@ final class ConfigurationHistoryTests: XCTestCase {
         XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 1)
         XCTAssertEqual(try Data(contentsOf: store.url), live)
         XCTAssertEqual(try Data(contentsOf: snapshotFile(snapshot)), snapshotBytes)
+    }
+
+    func testDeletingASnapshotTouchesNothingElse() throws {
+        try store.save(Configuration(rules: []))
+        let kept = try store.createSnapshot(configuration: Configuration())
+        let deleted = try store.createSnapshot(configuration: Configuration(rules: []))
+        let live = try Data(contentsOf: store.url)
+        try store.deleteSnapshot(id: deleted.id)
+        XCTAssertEqual(try store.listSnapshots(), [kept])
+        XCTAssertEqual(try Data(contentsOf: store.url), live)
+        XCTAssertThrowsError(try store.deleteSnapshot(id: deleted.id)) { XCTAssertEqual(($0 as NSError).code, Int(ENOENT)) }
+        for id in ["", "../configuration", kept.id.lowercased()] {
+            XCTAssertThrowsError(try store.deleteSnapshot(id: id)) {
+                XCTAssertEqual($0 as? ConfigurationStoreError, .invalidSnapshotIdentifier)
+            }
+        }
+        // A link with a snapshot's name is refused, and its target survives.
+        let link = history.appendingPathComponent(deleted.id + ".json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: store.url)
+        XCTAssertThrowsError(try store.deleteSnapshot(id: deleted.id))
+        XCTAssertEqual(try Data(contentsOf: store.url), live)
     }
 
     func testExportsThroughParentAliasCannotReplaceFutureLiveOrBackup() throws {

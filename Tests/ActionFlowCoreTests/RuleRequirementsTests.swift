@@ -24,7 +24,7 @@ final class RuleRequirementsTests: XCTestCase {
 
     func testEveryActionRequirementForManualAndAutomaticRuns() {
         for kind in ActionKind.allCases {
-            let rule = AutomationRule(trigger: Trigger(kind: .interval), actions: [AutomationAction(kind: kind)])
+            let rule = AutomationRule(trigger: Trigger(kind: .interval), actions: [AutomationAction(ActionContent(defaultFor: kind))])
             let expected: [AutomationCapability]
             switch kind {
             case .window, .keyboardShortcut, .insertText, .menuCommand: expected = [.accessibility]
@@ -41,7 +41,7 @@ final class RuleRequirementsTests: XCTestCase {
 
     func testMixedAndRepeatedActionsHaveUniqueDeterministicCaseOrder() {
         let kinds: [ActionKind] = [.shellScript, .notification, .insertText, .window, .notification, .shellScript]
-        let rule = AutomationRule(actions: kinds.map { AutomationAction(kind: $0) })
+        let rule = AutomationRule(actions: kinds.map { AutomationAction(ActionContent(defaultFor: $0)) })
         XCTAssertEqual(RuleRequirements.capabilities(for: rule, automatic: true), AutomationCapability.allCases)
         XCTAssertEqual(RuleRequirements.capabilities(for: rule, automatic: false), [.accessibility, .notifications, .scripts])
         let reversed = AutomationRule(actions: rule.actions.reversed())
@@ -51,7 +51,7 @@ final class RuleRequirementsTests: XCTestCase {
 
     func testDisabledAndIncompleteRulesAreStillAnalyzedWithoutMutation() {
         var rule = AutomationRule(name: "", enabled: false,
-                                  actions: [AutomationAction(kind: .shellScript, text: "")])
+                                  actions: [AutomationAction(.shellScript(""))])
         let original = rule
         XCTAssertEqual(RuleRequirements.capabilities(for: rule, automatic: true), [.inputMonitoring, .scripts])
         XCTAssertEqual(rule, original)
@@ -60,7 +60,7 @@ final class RuleRequirementsTests: XCTestCase {
     }
 
     func testMissingFiltersAvailableCapabilitiesAndPreservesOrder() {
-        let rule = AutomationRule(actions: [.shellScript, .notification, .window].map { AutomationAction(kind: $0) })
+        let rule = AutomationRule(actions: [.shellScript, .notification, .window].map { AutomationAction(ActionContent(defaultFor: $0)) })
         XCTAssertEqual(RuleRequirements.missing(for: rule, automatic: true, available: []), AutomationCapability.allCases)
         XCTAssertEqual(RuleRequirements.missing(for: rule, automatic: true, available: [.accessibility, .scripts]),
                        [.inputMonitoring, .notifications])

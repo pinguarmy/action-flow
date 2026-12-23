@@ -28,41 +28,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Toolchain
         run: swift --version
-      - name: Unit tests
-        run: swift test
-      - name: Core behavior harness
-        run: swift run ActionFlowChecks
-      - name: Offline CLI checks
-        run: bash scripts/check-cli.sh
-      - name: Localization resource checks
-        run: python3 scripts/check-localization.py
-      - name: Runtime checks without desktop actions
-        run: bash scripts/check-runtime.sh
-      - name: English native state and offscreen rendering
+      # Each test run draws the whole interface offscreen in one language.
+      - name: Tests in English
         env:
           ACTIONFLOW_LANGUAGE: en
-        run: bash scripts/check-app.sh "$RUNNER_TEMP/editor-en.png"
-      - name: Chinese native state and offscreen rendering
+          ACTIONFLOW_RENDER_DIRECTORY: ${{ runner.temp }}/render
+        run: swift test
+      - name: Interface tests in Chinese
         env:
           ACTIONFLOW_LANGUAGE: zh-Hans
-          ACTIONFLOW_PREVIEW_IMAGE: ${{ runner.temp }}/preview-zh-Hans.png
-          ACTIONFLOW_APPEARANCE: dark
-          ACTIONFLOW_RENDER_WIDTH: "1220"
-          ACTIONFLOW_RENDER_HEIGHT: "680"
-          ACTIONFLOW_READONLY_IMAGE: ${{ runner.temp }}/readonly-dark-zh-Hans.png
-          ACTIONFLOW_LAB_IMAGE: ${{ runner.temp }}/gesture-lab-zh-Hans.png
-          ACTIONFLOW_MENU_IMAGE: ${{ runner.temp }}/menu-command-zh-Hans.png
-        run: bash scripts/check-app.sh "$RUNNER_TEMP/editor-zh-Hans.png"
-      - name: Preserve native render evidence
+          ACTIONFLOW_RENDER_DIRECTORY: ${{ runner.temp }}/render
+        run: swift test --filter ActionFlowUITests
+      - name: Upload rendered interface
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ActionFlow-render-${{ matrix.architecture }}
-          path: |
-            ${{ runner.temp }}/editor-en.png
-            ${{ runner.temp }}/editor-zh-Hans.png
-            ${{ runner.temp }}/readonly-dark-zh-Hans.png
-            ${{ runner.temp }}/gesture-lab-zh-Hans.png
-            ${{ runner.temp }}/menu-command-zh-Hans.png
+          path: ${{ runner.temp }}/render
+      - name: Offline CLI checks
+        run: bash scripts/check-cli.sh
+      - name: Localization checks
+        run: python3 scripts/check-localization.py
       - name: Build app bundle
         run: bash scripts/build-app.sh release
       - name: Verify built localization resources

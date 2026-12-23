@@ -91,25 +91,25 @@ final class MenuCommandTests: XCTestCase {
     }
 
     func testPreflightReportsRedactedErrorsAndAcceptsValid() {
-        let valid = AutomationAction(kind: .menuCommand, text: "[\"File\", \"New\"]")
-        XCTAssertTrue(ActionPreflight.errors(for: [valid]).isEmpty)
+        let valid = AutomationAction(.menuCommand(pathJSON: "[\"File\", \"New\"]"))
+        XCTAssertTrue(chainErrors([valid]).isEmpty)
         let secret = "SUPER_SECRET_MENU_TITLE"
-        let invalid = AutomationAction(kind: .menuCommand, text: "[\"\(secret)\"]")
-        let errors = ActionPreflight.errors(for: [invalid])
+        let invalid = AutomationAction(.menuCommand(pathJSON: "[\"\(secret)\"]"))
+        let errors = chainErrors([invalid])
         XCTAssertEqual(errors, ["Action 1: A menu path needs between 2 and 8 titles."])
         XCTAssertFalse(errors.joined().contains(secret))
-        let notJSON = AutomationAction(kind: .menuCommand, text: secret)
-        let notJSONErrors = ActionPreflight.errors(for: [notJSON])
+        let notJSON = AutomationAction(.menuCommand(pathJSON: secret))
+        let notJSONErrors = chainErrors([notJSON])
         XCTAssertFalse(notJSONErrors.isEmpty)
         XCTAssertFalse(notJSONErrors.joined().contains(secret))
         // Rule-level validation rejects the same action so a chain with a late
         // invalid menu action fails before any session probe.
-        XCTAssertFalse(RuleValidator.validate(AutomationRule(name: "Rule", actions: [AutomationAction(kind: .delay, delaySeconds: 0), invalid])).isEmpty)
+        XCTAssertFalse(ruleErrors(AutomationRule(name: "Rule", actions: [AutomationAction(.delay(seconds: 0)), invalid])).isEmpty)
     }
 
     func testMenuCommandRequiresAccessibilityNotInputMonitoring() {
         let rule = AutomationRule(trigger: Trigger(kind: .interval, intervalSeconds: 60),
-                                  actions: [AutomationAction(kind: .menuCommand, text: "[\"File\", \"New\"]")])
+                                  actions: [AutomationAction(.menuCommand(pathJSON: "[\"File\", \"New\"]"))])
         let automatic = RuleRequirements.capabilities(for: rule, automatic: true)
         XCTAssertEqual(automatic, [.accessibility])
         XCTAssertFalse(automatic.contains(.inputMonitoring))
@@ -119,20 +119,19 @@ final class MenuCommandTests: XCTestCase {
 
     func testExecutionPlanReportsDepthWithoutTitles() throws {
         let secretTitles = ["SecretMenuAlpha", "SecretItemBeta"]
-        let action = AutomationAction(kind: .menuCommand,
-                                      text: try MenuCommandPath(segments: secretTitles).canonicalJSON)
+        let action = AutomationAction(.menuCommand(pathJSON: try MenuCommandPath(segments: secretTitles).canonicalJSON))
         let plan = ExecutionPlan(rule: AutomationRule(name: "Plan", trigger: Trigger(kind: .interval, intervalSeconds: 60),
                                                       actions: [action]))
         let json = String(data: try JSONEncoder().encode(plan), encoding: .utf8) ?? ""
         for title in secretTitles { XCTAssertFalse(json.contains(title)) }
         XCTAssertEqual(plan.steps.count, 1)
-        XCTAssertTrue(plan.steps[0].summary.contains("2"))
-        XCTAssertTrue(plan.steps[0].summary.contains("hidden"))
+        XCTAssertTrue(plan.steps[0].summary.english.contains("2"))
+        XCTAssertTrue(plan.steps[0].summary.english.contains("hidden"))
         XCTAssertEqual(plan.requiredCapabilities, [.accessibility])
-        XCTAssertTrue(plan.validationErrors.isEmpty)
-        let invalid = ExecutionPlan(rule: AutomationRule(name: "Plan", actions: [AutomationAction(kind: .menuCommand, text: "not json")]))
-        XCTAssertEqual(invalid.steps[0].summary, "Invalid menu command path. No action will run during preview.")
-        XCTAssertFalse(invalid.validationErrors.isEmpty)
+        XCTAssertTrue(plan.issues.isEmpty)
+        let invalid = ExecutionPlan(rule: AutomationRule(name: "Plan", actions: [AutomationAction(.menuCommand(pathJSON: "not json"))]))
+        XCTAssertEqual(invalid.steps[0].summary.english, "Invalid menu command path. No action will run during preview.")
+        XCTAssertFalse(invalid.issues.isEmpty)
     }
 
     func testUnknownKindStillRejectedByOldDecoders() throws {

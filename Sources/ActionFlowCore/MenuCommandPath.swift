@@ -17,7 +17,7 @@ public struct MenuCommandPath: Equatable, Sendable {
         guard (Self.minimumSegments...Self.maximumSegments).contains(segments.count) else {
             throw MenuCommandPathError.segmentCount
         }
-        guard segments.reduce(0) { $0 + $1.utf8.count } <= Self.maximumPathUTF8Bytes else {
+        guard segments.reduce(0, { $0 + $1.utf8.count }) <= Self.maximumPathUTF8Bytes else {
             throw MenuCommandPathError.pathTooLong
         }
         self.segments = segments
@@ -87,7 +87,7 @@ public struct MenuCommandPath: Equatable, Sendable {
 }
 
 /// Fixed, redacted messages. Menu titles and JSON payloads never appear in errors.
-public enum MenuCommandPathError: Error, Equatable, Sendable {
+public enum MenuCommandPathError: LocalizableError, Equatable, Sendable {
     case invalidJSON
     case notJSONArray
     case segmentCount
@@ -98,7 +98,7 @@ public enum MenuCommandPathError: Error, Equatable, Sendable {
     case pathTooLong
     case jsonTooLarge
 
-    public var message: String {
+    public var message: LocalizableMessage {
         switch self {
         case .invalidJSON: return "Menu path must be valid JSON."
         case .notJSONArray: return "Menu path must be a JSON array of exact menu titles."

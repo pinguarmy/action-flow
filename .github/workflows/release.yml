@@ -54,18 +54,42 @@ jobs:
           cat "$RUNNER_TEMP/release-env.txt" >> "$GITHUB_OUTPUT"
       - name: Toolchain
         run: swift --version
-      - name: Unit tests
+      - name: Tests
         run: swift test
-      - name: Core behavior harness
-        run: swift run ActionFlowChecks
       - name: Offline CLI checks
         run: bash scripts/check-cli.sh
-      - name: Localization resource checks
+      - name: Localization checks
         run: python3 scripts/check-localization.py
-      # The offscreen rendering checks (scripts/check-app.sh) are skipped here: build.yml
-      # already runs them on both architectures for every push.
-      - name: Runtime checks without desktop actions
-        run: bash scripts/check-runtime.sh
+      # Without these secrets the release is signed ad hoc and not notarized.
+      - name: Import signing certificate
+        if: github.ref_type == 'tag'
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [[ -n "$CERTIFICATE" ]] || { printf 'No signing certificate configured, using an ad-hoc signature\n'; exit 0; }
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$KEYCHAIN" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security default-keychain -s "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ { print $2; exit }')"
+          [[ -n "$IDENTITY" ]] || { printf 'The certificate is not a Developer ID Application certificate\n' >&2; exit 1; }
+          printf 'SIGNING_IDENTITY=%s\n' "$IDENTITY" >> "$GITHUB_ENV"
+          if [[ -n "$NOTARY_APPLE_ID" ]]; then
+            xcrun notarytool store-credentials actionflow --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_PASSWORD"
+            printf 'NOTARY_PROFILE=actionflow\n' >> "$GITHUB_ENV"
+          fi
       - name: Package both architectures
         # APP_VERSION, APP_BUILD, RELEASE_SUFFIX and RELEASE_FINAL come from the derive step.
         run: bash scripts/package-release.sh

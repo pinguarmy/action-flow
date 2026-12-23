@@ -59,34 +59,21 @@ public struct TriggerInterest: OptionSet, Hashable, Sendable {
     }
 }
 
-/// Decides whether an observed key press belongs to a rule and should not also reach the active app.
-/// Pure data: never observes input or runs actions.
-public enum ShortcutInterception {
-    /// True when some enabled `.shortcut` rule with `passThrough == false` has exactly this keyCode and
-    /// modifiers and its app conditions match `bundleIdentifier`. Double-press rules never consume (their
-    /// first press cannot be known to be half of a pair). Deliberately independent of cooldown and scheduler
-    /// state: an owned chord is consumed on every press and on key auto-repeat, even while its rule is
-    /// cooling down or busy. A trigger that fails shortcut validation (for example an in-memory draft
-    /// without Command, Option or Control) never consumes, so ordinary typing cannot be swallowed.
-    public static func consumes(keyCode: UInt16, modifiers: ModifierKeys, rules: [AutomationRule],
-                                bundleIdentifier: String) -> Bool {
-        rules.contains { rule in
-            rule.enabled && canConsume(rule.trigger) &&
-                rule.trigger.keyCode == keyCode && rule.trigger.modifiers == modifiers &&
-                rule.conditions.matches(bundleIdentifier: bundleIdentifier)
-        }
-    }
-
+/// Whether a rule may keep its key press from the active app. Double-press rules never do: their first
+/// press cannot be known to be half of a pair. A trigger that fails shortcut validation never does either,
+/// so ordinary typing cannot be swallowed.
+enum ShortcutInterception {
     /// The trigger itself allows consuming its key press, independent of the enabled state and app conditions.
     static func canConsume(_ trigger: Trigger) -> Bool {
         trigger.kind == .shortcut && !trigger.passThrough &&
-            ActionPreflight.shortcutErrors(keyCode: trigger.keyCode, modifiers: trigger.modifiers).isEmpty
+            ShortcutRules.problems(keyCode: trigger.keyCode, modifiers: trigger.modifiers).isEmpty
     }
 }
 
-/// Enabled single-press shortcut rules that keep their key press, indexed by chord. Pure data: built once
-/// when the rules change, then queried per key press (possibly from a thread other than the one that built
-/// it). Never observes input.
+/// Enabled single-press shortcut rules that keep their key press, indexed by chord. Deliberately
+/// independent of cooldown and scheduler state: an owned chord is kept on every press and on key
+/// auto-repeat, even while its rule is cooling down or busy. Pure data: built once when the rules change,
+/// then queried per key press, possibly from another thread.
 public struct ShortcutInterceptionIndex: Sendable, Equatable {
     private struct Chord: Hashable, Sendable {
         var keyCode: UInt16
@@ -109,7 +96,7 @@ public struct ShortcutInterceptionIndex: Sendable, Equatable {
 
     public var isEmpty: Bool { conditionsByChord.isEmpty }
 
-    /// Same answer as `ShortcutInterception.consumes(keyCode:modifiers:rules:bundleIdentifier:)` for the rules it was built from.
+    /// True when some indexed rule has exactly this chord and its app conditions match `bundleIdentifier`.
     public func consumes(keyCode: UInt16, modifiers: ModifierKeys, bundleIdentifier: String) -> Bool {
         guard let candidates = conditionsByChord[Chord(keyCode: keyCode, modifiers: modifiers.rawValue)] else { return false }
         return candidates.contains { $0.matches(bundleIdentifier: bundleIdentifier) }
