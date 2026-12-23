@@ -102,7 +102,7 @@ private struct SummaryOutput: Encodable {
                             (kind.rawValue, actions.filter { $0.kind == kind }.count)
                         }))
         rules = configuration.rules.map {
-            Rule(id: $0.id, name: $0.name, trigger: $0.trigger.summary, actionCount: $0.actions.count)
+            Rule(id: $0.id, name: $0.name, trigger: $0.trigger.summary.english, actionCount: $0.actions.count)
         }
     }
 }
@@ -150,13 +150,13 @@ private func exampleConfiguration() -> Configuration {
     let left = AutomationRule(id: UUID(uuidString: "10000000-0000-4000-8000-000000000001")!,
                               name: "Window to left half", enabled: false, group: "Examples",
                               trigger: Trigger(keyCode: 123),
-                              actions: [AutomationAction(id: UUID(uuidString: "20000000-0000-4000-8000-000000000001")!,
-                                                         windowOperation: .leftHalf)])
+                              actions: [AutomationAction(.window(.leftHalf),
+                                                         id: UUID(uuidString: "20000000-0000-4000-8000-000000000001")!)])
     let right = AutomationRule(id: UUID(uuidString: "10000000-0000-4000-8000-000000000002")!,
                                name: "Window to right half", enabled: false, group: "Examples",
                                trigger: Trigger(keyCode: 124),
-                               actions: [AutomationAction(id: UUID(uuidString: "20000000-0000-4000-8000-000000000002")!,
-                                                          windowOperation: .rightHalf)])
+                               actions: [AutomationAction(.window(.rightHalf),
+                                                         id: UUID(uuidString: "20000000-0000-4000-8000-000000000002")!)])
     return Configuration(rules: [left, right], automationEnabled: false, allowScripts: false, launchAtLogin: false)
 }
 
@@ -164,8 +164,7 @@ private func posixError(_ operation: String, code: Int32) -> CLIError {
     CLIError(message: "\(operation): \(String(cString: strerror(code))).")
 }
 
-/// Write a complete private staging file, then atomically publish with linkat.
-/// Unlike a preflight fileExists check followed by export, linkat cannot clobber
+/// Publishing in one step, unlike a fileExists check followed by export, cannot clobber
 /// a racing writer, existing symlink, directory, or existing destination file.
 private func createConfiguration(_ configuration: Configuration, at path: String) throws {
     let destination = URL(fileURLWithPath: path).standardizedFileURL
@@ -174,56 +173,13 @@ private func createConfiguration(_ configuration: Configuration, at path: String
     guard data.count <= ConfigurationStore.maximumFileBytes else {
         throw CLIError(message: "The exported configuration exceeds the configuration file limit.")
     }
-    let directory = destination.deletingLastPathComponent()
-    let directoryFD = directory.withUnsafeFileSystemRepresentation { pointer in
-        pointer.map { Darwin.open($0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) } ?? -1
-    }
-    guard directoryFD >= 0 else { throw posixError("Cannot open destination directory", code: errno) }
-    defer { Darwin.close(directoryFD) }
-    let temporaryName = ".actionflow-cli-\(UUID().uuidString)"
-    var descriptor = temporaryName.withCString {
-        Darwin.openat(directoryFD, $0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-    }
-    guard descriptor >= 0 else { throw posixError("Cannot create private example staging file", code: errno) }
-    var identity = stat()
-    let identified = Darwin.fstat(descriptor, &identity) == 0
-    defer {
-        if descriptor >= 0 { Darwin.close(descriptor) }
-        // Only remove the entry matching the staging inode we created.
-        if identified {
-            var current = stat()
-            let same = temporaryName.withCString {
-                Darwin.fstatat(directoryFD, $0, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
-                    identity.st_dev == current.st_dev && identity.st_ino == current.st_ino
-            }
-            if same { _ = temporaryName.withCString { Darwin.unlinkat(directoryFD, $0, 0) } }
+    do {
+        try PrivateFile.write(data, to: destination, publication: .creating, followsDirectoryLink: false)
+    } catch let error as NSError where error.domain == NSPOSIXErrorDomain {
+        if error.code == Int(EEXIST) {
+            throw CLIError(message: "The destination already exists. No configuration was written or overwritten.")
         }
-    }
-    guard identified, Darwin.fchmod(descriptor, mode_t(0o600)) == 0 else {
-        throw posixError("Cannot secure the example staging file", code: errno)
-    }
-    try data.withUnsafeBytes { buffer in
-        guard let base = buffer.baseAddress else { return }
-        var offset = 0
-        while offset < buffer.count {
-            let count = Darwin.write(descriptor, base.advanced(by: offset), buffer.count - offset)
-            if count < 0, errno == EINTR { continue }
-            guard count > 0 else { throw posixError("Cannot write the example", code: count == 0 ? EIO : errno) }
-            offset += count
-        }
-    }
-    guard Darwin.fsync(descriptor) == 0 else { throw posixError("Cannot sync the example", code: errno) }
-    let closeResult = Darwin.close(descriptor)
-    descriptor = -1
-    guard closeResult == 0 else { throw posixError("Cannot close the example", code: errno) }
-    let published = temporaryName.withCString { source in
-        destination.lastPathComponent.withCString { target in
-            Darwin.linkat(directoryFD, source, directoryFD, target, 0)
-        }
-    }
-    guard published == 0 else {
-        if errno == EEXIST { throw CLIError(message: "The destination already exists. No configuration was written or overwritten.") }
-        throw posixError("Cannot publish the example without overwriting", code: errno)
+        throw posixError("Cannot create the configuration", code: Int32(error.code))
     }
     try output(["created": true, "rulesDisabled": true, "automationEnabled": false, "allowScripts": false, "launchAtLogin": false])
 }

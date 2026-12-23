@@ -33,8 +33,8 @@ final class RuleTemplateTests: XCTestCase {
             XCTAssertEqual(configuration.rules, template.rules)
             for rule in template.rules {
                 XCTAssertFalse(rule.enabled)
-                XCTAssertTrue(RuleValidator.validate(rule).isEmpty, "Invalid template rule: \(rule.name)")
-                XCTAssertTrue(ActionPreflight.errors(for: rule.actions).isEmpty)
+                XCTAssertTrue(ruleErrors(rule).isEmpty, "Invalid template rule: \(rule.name)")
+                XCTAssertTrue(chainErrors(rule.actions).isEmpty)
                 XCTAssertFalse(rule.actions.contains(where: { $0.kind == .shellScript }))
                 if [.shortcut, .doubleShortcut].contains(rule.trigger.kind) {
                     XCTAssertFalse(rule.trigger.modifiers.intersection([.command, .control, .option]).isEmpty)
@@ -42,7 +42,7 @@ final class RuleTemplateTests: XCTestCase {
             }
             var enabledRules = template.rules
             for index in enabledRules.indices { enabledRules[index].enabled = true }
-            XCTAssertTrue(RuleValidator.conflicts(in: enabledRules).isEmpty, "Conflicting template: \(template.id)")
+            XCTAssertTrue(conflictMessages(in: enabledRules).isEmpty, "Conflicting template: \(template.id)")
         }
     }
 
@@ -96,12 +96,12 @@ final class RuleTemplateTests: XCTestCase {
 
     func testSpecificPackBehaviorAndRequirementsAreHonest() throws {
         let halves = try XCTUnwrap(RuleTemplates.find(id: "window-halves"))
-        XCTAssertEqual(halves.rules.flatMap(\.actions).map(\.windowOperation), [.leftHalf, .rightHalf])
+        XCTAssertEqual(halves.rules.flatMap(\.actions).map(\.content), [.leftHalf, .rightHalf].map(ActionContent.window))
         let quarters = try XCTUnwrap(RuleTemplates.find(id: "window-quarters"))
-        XCTAssertEqual(quarters.rules.flatMap(\.actions).map(\.windowOperation), [.topLeft, .topRight, .bottomLeft, .bottomRight])
+        XCTAssertEqual(quarters.rules.flatMap(\.actions).map(\.content), [.topLeft, .topRight, .bottomLeft, .bottomRight].map(ActionContent.window))
         let thirds = try XCTUnwrap(RuleTemplates.find(id: "window-thirds"))
-        XCTAssertEqual(thirds.rules.flatMap(\.actions).map(\.windowOperation),
-                       [.leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds])
+        XCTAssertEqual(thirds.rules.flatMap(\.actions).map(\.content),
+                       [.leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds].map(ActionContent.window))
         XCTAssertEqual(thirds.rules.map(\.trigger.keyCode), [2, 15, 5, 14, 17])
         XCTAssertEqual(thirds.configuration.minimumSchemaVersion, 2)
         for template in RuleTemplates.all where template.id != "window-thirds" {
@@ -109,7 +109,7 @@ final class RuleTemplateTests: XCTestCase {
         }
         let launch = try XCTUnwrap(RuleTemplates.find(id: "launch-browser"))
         XCTAssertEqual(launch.rules.first?.actions.first?.kind, .launchApp)
-        XCTAssertEqual(launch.rules.first?.actions.first?.text, "com.apple.Safari")
+        XCTAssertEqual(launch.rules.first?.actions.first?.content, .launchApp(bundleIdentifier: "com.apple.Safari"))
         let notes = try XCTUnwrap(RuleTemplates.find(id: "meeting-notes"))
         XCTAssertEqual(notes.rules.first?.trigger.kind, .doubleShortcut)
         XCTAssertEqual(notes.rules.first?.actions.first?.kind, .insertText)
@@ -122,7 +122,7 @@ final class RuleTemplateTests: XCTestCase {
             XCTAssertEqual(RuleRequirements.capabilities(for: rule, automatic: true), [.notifications])
         }
         for action in RuleTemplates.all.flatMap(\.rules).flatMap(\.actions) {
-            if action.kind == .openURL { XCTAssertEqual(action.text, "https://example.com") }
+            if action.kind == .openURL { XCTAssertEqual(action.content, .openURL("https://example.com")) }
         }
     }
 }

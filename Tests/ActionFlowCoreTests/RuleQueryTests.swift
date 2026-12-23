@@ -5,7 +5,7 @@ import XCTest
 final class RuleQueryTests: XCTestCase {
     private func rule(name: String, group: String = "My rules", enabled: Bool = false) -> AutomationRule {
         AutomationRule(name: name, enabled: enabled, group: group,
-                       actions: [AutomationAction(kind: .delay, delaySeconds: 0)])
+                       actions: [AutomationAction(.delay(seconds: 0))])
     }
 
     func testDefaultQueryRetainsInputOrderAndValues() {
@@ -32,7 +32,7 @@ final class RuleQueryTests: XCTestCase {
         let named = rule(name: "Meeting Notes", group: "Work")
         let grouped = rule(name: "Window", group: "Meeting tools")
         let timed = AutomationRule(name: "Reminder", group: "Breaks", trigger: Trigger(kind: .interval, intervalSeconds: 1_800),
-                                   actions: [AutomationAction(kind: .delay, delaySeconds: 0)])
+                                   actions: [AutomationAction(.delay(seconds: 0))])
         XCTAssertEqual(RuleQuery(text: "MEETING").apply(to: [named, grouped, timed]), [named, grouped])
         XCTAssertEqual(RuleQuery(text: "Every").apply(to: [named, grouped, timed]), [timed])
         XCTAssertTrue(RuleQuery(text: "not present").apply(to: [named, grouped, timed]).isEmpty)
@@ -41,11 +41,11 @@ final class RuleQueryTests: XCTestCase {
     func testSearchDoesNotInspectAnyActionPayload() {
         let privateText = "SENTINEL_PRIVATE_PAYLOAD"
         let rule = AutomationRule(name: "Public rule", group: "Public group", actions: [
-            AutomationAction(kind: .insertText, text: privateText),
-            AutomationAction(kind: .notification, text: privateText),
-            AutomationAction(kind: .shellScript, text: "echo \(privateText)"),
-            AutomationAction(kind: .openURL, text: "https://example.com/\(privateText)"),
-            AutomationAction(kind: .launchApp, text: "com.example.\(privateText)")
+            AutomationAction(.insertText(privateText)),
+            AutomationAction(.notification(privateText)),
+            AutomationAction(.shellScript("echo \(privateText)")),
+            AutomationAction(.openURL("https://example.com/\(privateText)")),
+            AutomationAction(.launchApp(bundleIdentifier: "com.example.\(privateText)"))
         ])
         XCTAssertFalse(RuleQuery(text: privateText).matches(rule))
         XCTAssertFalse(RuleQuery(text: "example.com").matches(rule))

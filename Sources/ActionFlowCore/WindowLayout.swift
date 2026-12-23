@@ -158,11 +158,11 @@ public enum WindowLayout {
     }
 }
 
-public enum WindowLayoutError: LocalizedError, Equatable, Sendable {
+public enum WindowLayoutError: LocalizableError, Equatable, Sendable {
     case invalidOriginal, noScreens, invalidScreen, invalidRestoreFrame
     case requiresAnotherScreen, missingRestoreFrame, invalidResult
 
-    public var errorDescription: String? {
+    public var message: LocalizableMessage {
         switch self {
         case .invalidOriginal: return "The original window frame must have finite coordinates and positive dimensions."
         case .noScreens: return "No visible display frame is available."

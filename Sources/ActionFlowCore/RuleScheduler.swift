@@ -136,28 +136,3 @@ public struct RuleScheduler: Sendable {
         return output
     }
 }
-
-/// Bounded FIFO with de-duplication and fail-closed target identity on dequeue.
-public struct RuleExecutionQueue: Sendable {
-    private struct Pending: Sendable { var id: UUID; var context: ExecutionContext }
-    private var entries: [Pending] = []
-    public let capacity: Int
-    public var count: Int { entries.count }
-    public init(capacity: Int = 32) { self.capacity = max(1, min(256, capacity)) }
-    public mutating func clear() { entries.removeAll() }
-    @discardableResult
-    public mutating func append(_ rule: AutomationRule, context: ExecutionContext, runningRuleID: UUID?) -> Bool {
-        guard entries.count < capacity, runningRuleID != rule.id, !entries.contains(where: { $0.id == rule.id }) else { return false }
-        entries.append(Pending(id: rule.id, context: context)); return true
-    }
-    public mutating func next(rules: [AutomationRule], context: ExecutionContext) -> AutomationRule? {
-        while !entries.isEmpty {
-            let entry = entries.removeFirst()
-            guard entry.context.isSameTarget(as: context),
-                  let rule = rules.first(where: { $0.id == entry.id }), rule.enabled,
-                  rule.conditions.matches(bundleIdentifier: context.bundleIdentifier) else { continue }
-            return rule
-        }
-        return nil
-    }
-}

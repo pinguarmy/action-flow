@@ -22,7 +22,7 @@ final class SchemaVersionTests: XCTestCase {
     }
 
     private func thirdsConfiguration() -> Configuration {
-        Configuration(rules: [AutomationRule(name: "Third", actions: [AutomationAction(windowOperation: .leftThird)])])
+        Configuration(rules: [AutomationRule(name: "Third", actions: [AutomationAction(.window(.leftThird))])])
     }
 
     private func declaredVersion(of url: URL) throws -> Int {
@@ -37,9 +37,9 @@ final class SchemaVersionTests: XCTestCase {
         XCTAssertEqual(Configuration().minimumSchemaVersion, 1)
         XCTAssertEqual(Configuration(rules: []).minimumSchemaVersion, 1)
         XCTAssertEqual(thirdsConfiguration().minimumSchemaVersion, 2)
-        // Every operation counts, even on an action whose kind never uses it, because it is serialized.
-        let hidden = AutomationAction(kind: .notification, text: "x", windowOperation: .previousDisplay)
-        XCTAssertEqual(Configuration(rules: [AutomationRule(actions: [hidden])]).minimumSchemaVersion, 2)
+        // Only the operation of a window action is written; other actions write the schema 1 default.
+        let mixed = AutomationRule(actions: [AutomationAction(.notification("x")), AutomationAction(.window(.previousDisplay))])
+        XCTAssertEqual(Configuration(rules: [mixed]).minimumSchemaVersion, 2)
         XCTAssertEqual(thirdsConfiguration().withMinimumSchemaVersion().schemaVersion, 2)
         XCTAssertEqual(Configuration().withMinimumSchemaVersion().schemaVersion, 1)
     }
@@ -74,11 +74,11 @@ final class SchemaVersionTests: XCTestCase {
         object["schemaVersion"] = 1
         let downgraded = try JSONSerialization.data(withJSONObject: object)
         try downgraded.write(to: store.url)
-        let expected = ConfigurationStoreError.invalidConfiguration([ConfigurationStore.layoutSchemaMismatchMessage])
+        let expected = ConfigurationStoreError.invalidConfiguration([.layoutNeedsNewerSchema])
         XCTAssertThrowsError(try store.load()) { XCTAssertEqual($0 as? ConfigurationStoreError, expected) }
         XCTAssertThrowsError(try store.loadWithDeclaredSchemaVersion()) { XCTAssertEqual($0 as? ConfigurationStoreError, expected) }
         XCTAssertThrowsError(try store.importConfiguration(from: store.url)) { XCTAssertEqual($0 as? ConfigurationStoreError, expected) }
-        XCTAssertEqual(ConfigurationStore.layoutSchemaMismatchMessage,
+        XCTAssertEqual(expected.message.english,
                        "This configuration uses window layouts that need schema 2, but the file declares schema 1.")
         XCTAssertEqual(try Data(contentsOf: store.url), downgraded)
     }
@@ -169,9 +169,9 @@ final class SchemaVersionTests: XCTestCase {
 
     func testEveryNewOperationRoundTripsThroughTheStore() throws {
         let operations: [WindowOperation] = [.leftThird, .centerThird, .rightThird, .leftTwoThirds, .rightTwoThirds, .previousDisplay]
-        let rules = operations.map { AutomationRule(name: $0.rawValue, actions: [AutomationAction(windowOperation: $0)]) }
+        let rules = operations.map { AutomationRule(name: $0.rawValue, actions: [AutomationAction(.window($0))]) }
         let configuration = Configuration(rules: rules)
         try store.save(configuration)
-        XCTAssertEqual(try store.load().rules.map { $0.actions[0].windowOperation }, operations)
+        XCTAssertEqual(try store.load().rules.map { $0.actions[0].content }, operations.map(ActionContent.window))
     }
 }

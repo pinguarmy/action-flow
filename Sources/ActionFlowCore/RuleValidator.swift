@@ -1,52 +1,47 @@
 import Foundation
 
 public enum RuleValidator {
-    public static let maximumRules = 1_000
-    public static let maximumActionsPerRule = 64
-    public static let maximumTextBytes = 65_536
-    public static let maximumConditionApps = 256
-    public static let maximumDelaySeconds: Double = 60
-    public static let minimumIntervalSeconds: Double = 1
-    public static let maximumIntervalSeconds: Double = 86_400
-
-    /// Reports content errors even for disabled rules so editors can explain what is missing.
-    public static func validate(_ rule: AutomationRule) -> [String] {
-        var errors = structuralErrors(rule)
+    /// Reports content problems even for disabled rules so editors can explain what is missing.
+    public static func issues(in rule: AutomationRule) -> [ValidationIssue] {
+        var issues = structuralIssues(in: rule)
         if rule.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            errors.append("Give this rule a name.")
+            issues.append(ValidationIssue(.name, "Give this rule a name."))
         }
-        if !rule.cooldown.isFinite || !(0...86_400).contains(rule.cooldown) {
-            errors.append("Cooldown must be between 0 and 86400 seconds.")
+        // NaN and infinities are outside the range too.
+        if !RuleLimits.cooldownSeconds.contains(rule.cooldown) {
+            issues.append(ValidationIssue(.cooldown, "Cooldown must be between 0 and 86400 seconds."))
         }
-        validateTrigger(rule.trigger, errors: &errors)
-        errors.append(contentsOf: ActionPreflight.errors(for: rule.actions))
-        for identifier in rule.conditions.appBundleIdentifiers + rule.conditions.excludedAppBundleIdentifiers {
-            if !validBundleIdentifier(identifier) {
-                errors.append("App conditions must use bundle identifiers, such as com.apple.Safari.")
-                break
-            }
+        issues += triggerIssues(rule.trigger)
+        issues += ActionPreflight.issues(in: rule.actions)
+        let conditions = rule.conditions
+        if !(conditions.appBundleIdentifiers + conditions.excludedAppBundleIdentifiers).allSatisfy(BundleIdentifier.isValid) {
+            issues.append(ValidationIssue(.conditions, "App conditions must use bundle identifiers, such as com.apple.Safari."))
         }
-        let included = Set(rule.conditions.appBundleIdentifiers.map(RuleConditions.normalized))
-        let excluded = Set(rule.conditions.excludedAppBundleIdentifiers.map(RuleConditions.normalized))
+        let included = Set(conditions.appBundleIdentifiers.map(RuleConditions.normalized))
+        let excluded = Set(conditions.excludedAppBundleIdentifiers.map(RuleConditions.normalized))
         if !included.isEmpty && included.isSubset(of: excluded) {
-            errors.append("App exclusions prevent this rule from running in every included app.")
+            issues.append(ValidationIssue(.conditions, "App exclusions prevent this rule from running in every included app."))
         }
         if rule.trigger.kind == .appActivated,
-           !rule.conditions.matches(bundleIdentifier: rule.trigger.appBundleIdentifier) {
-            errors.append("App conditions exclude the app activation trigger.")
+           !conditions.matches(bundleIdentifier: rule.trigger.appBundleIdentifier) {
+            issues.append(ValidationIssue(.conditions, "App conditions exclude the app activation trigger."))
         }
-        return Array(NSOrderedSet(array: errors)) as? [String] ?? errors
+        return issues.uniqued()
     }
 
-    /// Only enabled rules can collide. App allow/deny conditions are considered before warning.
-    public static func conflicts(in rules: [AutomationRule]) -> [String] {
-        conflictPairs(in: rules).map(\.message)
+    public static func isValid(_ rule: AutomationRule) -> Bool { issues(in: rule).isEmpty }
+
+    /// The problems that prevent a rule from being stored: all of them while it is enabled, only
+    /// structural ones for a disabled draft.
+    public static func storageIssues(in rule: AutomationRule) -> [ValidationIssue] {
+        rule.enabled ? issues(in: rule) : structuralIssues(in: rule)
     }
 
-    /// Conflicting pairs of enabled rules, ordered by the position of the first rule among the enabled
-    /// rules and then by the position of the second. `first` always precedes `second` in the input.
+    /// Conflicting pairs of enabled rules. App allow/deny conditions are considered. Pairs are
+    /// ordered by the position of the first rule among the enabled rules, then by that of the second.
+    /// `first` always precedes `second` in the input.
     /// Rules are bucketed by trigger so only rules sharing a trigger are compared pairwise.
-    public static func conflictPairs(in rules: [AutomationRule]) -> [RuleConflict] {
+    public static func conflicts(in rules: [AutomationRule]) -> [RuleConflict] {
         let enabled = rules.filter(\.enabled)
         var buckets: [ConflictTriggerKey: [Int]] = [:]
         for index in enabled.indices {
@@ -73,68 +68,65 @@ public enum RuleValidator {
     }
 
     /// These limits apply to disabled drafts as well as active rules.
-    static func structuralErrors(_ rule: AutomationRule) -> [String] {
-        var errors: [String] = []
-        if rule.name.utf8.count > 256 { errors.append("Rule names cannot exceed 256 bytes.") }
-        if rule.group.utf8.count > 256 { errors.append("Group names cannot exceed 256 bytes.") }
-        if rule.actions.count > maximumActionsPerRule { errors.append("A rule cannot have more than 64 actions.") }
-        if Set(rule.actions.map(\.id)).count != rule.actions.count {
-            errors.append("Action identifiers must be unique within a rule.")
+    static func structuralIssues(in rule: AutomationRule) -> [ValidationIssue] {
+        var issues: [ValidationIssue] = []
+        if rule.name.utf8.count > RuleLimits.nameBytes { issues.append(ValidationIssue(.name, "Rule names cannot exceed 256 bytes.")) }
+        if rule.group.utf8.count > RuleLimits.nameBytes { issues.append(ValidationIssue(.group, "Group names cannot exceed 256 bytes.")) }
+        let conditions = rule.conditions
+        if conditions.appBundleIdentifiers.count > RuleLimits.conditionApps ||
+            conditions.excludedAppBundleIdentifiers.count > RuleLimits.conditionApps {
+            issues.append(ValidationIssue(.conditions, "An app condition list cannot have more than 256 entries."))
         }
-        if rule.conditions.appBundleIdentifiers.count > maximumConditionApps ||
-            rule.conditions.excludedAppBundleIdentifiers.count > maximumConditionApps {
-            errors.append("An app condition list cannot have more than 256 entries.")
+        let tooLong: (String) -> Bool = { $0.utf8.count > RuleLimits.appIdentifierBytes }
+        if (conditions.appBundleIdentifiers + conditions.excludedAppBundleIdentifiers).contains(where: tooLong) {
+            issues.append(ValidationIssue(.conditions, "App bundle identifiers cannot exceed 255 bytes."))
         }
-        let identifiers = rule.conditions.appBundleIdentifiers + rule.conditions.excludedAppBundleIdentifiers + [rule.trigger.appBundleIdentifier]
-        if identifiers.contains(where: { $0.utf8.count > 255 }) {
-            errors.append("App bundle identifiers cannot exceed 255 bytes.")
+        if tooLong(rule.trigger.appBundleIdentifier) {
+            issues.append(ValidationIssue(.trigger, "App bundle identifiers cannot exceed 255 bytes."))
         }
-        if !rule.cooldown.isFinite || !rule.trigger.intervalSeconds.isFinite ||
-            rule.actions.contains(where: { !$0.delaySeconds.isFinite }) {
-            errors.append("Timing values must be finite numbers.")
-        }
-        for action in rule.actions {
-            if action.text.utf8.count > maximumTextBytes {
-                errors.append("Action text cannot exceed 65536 bytes.")
-                break
+        // JSON cannot represent these values, so they could never be written.
+        let notFinite: LocalizableMessage = "Timing values must be finite numbers."
+        if !rule.cooldown.isFinite { issues.append(ValidationIssue(.cooldown, notFinite)) }
+        if !rule.trigger.intervalSeconds.isFinite { issues.append(ValidationIssue(.trigger, notFinite)) }
+        issues += ActionPreflight.listIssues(in: rule.actions)
+        for (index, action) in rule.actions.enumerated() {
+            if case .delay(let seconds) = action.content, !seconds.isFinite {
+                issues.append(ValidationIssue(.action(index), notFinite))
             }
-            if action.text.contains("\0") {
-                errors.append("Action text cannot contain NUL characters.")
-                break
+            guard let text = action.content.storedText else { continue }
+            if text.utf8.count > RuleLimits.storedTextBytes {
+                issues.append(ValidationIssue(.action(index), "Action text cannot exceed 65536 bytes."))
             }
+            if text.contains("\0") { issues.append(ValidationIssue(.action(index), ActionPreflight.nulMessage)) }
         }
-        return errors
+        return issues
     }
 
-    private static func validateTrigger(_ trigger: Trigger, errors: inout [String]) {
-        if !trigger.modifiers.subtracting(.supported).isEmpty {
-            errors.append("The trigger uses unsupported modifier keys.")
-        }
+    private static func triggerIssues(_ trigger: Trigger) -> [ValidationIssue] {
+        var messages: [LocalizableMessage] = []
         switch trigger.kind {
         case .shortcut, .doubleShortcut:
-            validateShortcut(keyCode: trigger.keyCode, modifiers: trigger.modifiers, prefix: "Trigger: ", errors: &errors)
-        case .mouseButton:
-            if !(0...31).contains(trigger.mouseButton) { errors.append("Mouse button must be between 0 and 31.") }
-        case .scroll: break
-        case .appActivated, .appLaunched, .appTerminated:
-            if !validBundleIdentifier(trigger.appBundleIdentifier) {
-                errors.append(trigger.kind == .appActivated
-                              ? "Choose an app bundle identifier for the activation trigger."
-                              : "Choose an app bundle identifier for the application lifecycle trigger.")
+            messages = ShortcutRules.problems(keyCode: trigger.keyCode, modifiers: trigger.modifiers)
+                .map { LocalizableMessage("Trigger: %@", .message($0)) }
+        case .mouseButton, .scroll:
+            if !trigger.modifiers.isSubset(of: .supported) { messages.append("The trigger uses unsupported modifier keys.") }
+            if trigger.kind == .mouseButton, !RuleLimits.mouseButtons.contains(trigger.mouseButton) {
+                messages.append("Mouse button must be between 0 and 31.")
+            }
+        case .appActivated:
+            if !BundleIdentifier.isValid(trigger.appBundleIdentifier) {
+                messages.append("Choose an app bundle identifier for the activation trigger.")
+            }
+        case .appLaunched, .appTerminated:
+            if !BundleIdentifier.isValid(trigger.appBundleIdentifier) {
+                messages.append("Choose an app bundle identifier for the application lifecycle trigger.")
             }
         case .interval:
-            if !trigger.intervalSeconds.isFinite || !(minimumIntervalSeconds...maximumIntervalSeconds).contains(trigger.intervalSeconds) {
-                errors.append("Interval must be between 1 and 86400 seconds.")
+            if !RuleLimits.intervalSeconds.contains(trigger.intervalSeconds) {
+                messages.append("Interval must be between 1 and 86400 seconds.")
             }
         }
-    }
-
-    private static func validateShortcut(keyCode: UInt16, modifiers: ModifierKeys, prefix: String, errors: inout [String]) {
-        errors.append(contentsOf: ActionPreflight.shortcutErrors(keyCode: keyCode, modifiers: modifiers).map { prefix + $0 })
-    }
-
-    private static func validBundleIdentifier(_ value: String) -> Bool {
-        ActionPreflight.validBundleIdentifier(value)
+        return messages.map { ValidationIssue(.trigger, $0) }
     }
 
     private struct ConflictIndexPair {
@@ -199,8 +191,8 @@ public struct RuleConflict: Equatable, Sendable {
         self.second = second
     }
 
-    /// The exact message `RuleValidator.conflicts(in:)` reports for this pair.
-    public var message: String {
-        "\"\(first.name)\" and \"\(second.name)\" share \(first.trigger.summary) in overlapping apps."
+    public var message: LocalizableMessage {
+        LocalizableMessage("\"%@\" and \"%@\" share %@ in overlapping apps.",
+                           .text(first.name), .text(second.name), .message(first.trigger.summary))
     }
 }

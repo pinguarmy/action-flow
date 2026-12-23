@@ -60,8 +60,8 @@ public enum RuleTemplates {
             rules: [
                 AutomationRule(id: identifier(pack: 4, rule: 1), name: "Launch Safari", enabled: false,
                                group: "Built-in templates", trigger: Trigger(keyCode: 11, modifiers: [.control, .option]),
-                               actions: [AutomationAction(id: identifier(pack: 4, rule: 1, action: 1),
-                                                          kind: .launchApp, text: "com.apple.Safari")])
+                               actions: [AutomationAction(.launchApp(bundleIdentifier: "com.apple.Safari"),
+                                                          id: identifier(pack: 4, rule: 1, action: 1))])
             ]
         ),
         RuleTemplate(
@@ -71,8 +71,8 @@ public enum RuleTemplates {
                 AutomationRule(id: identifier(pack: 5, rule: 1), name: "Insert meeting notes outline", enabled: false,
                                group: "Built-in templates",
                                trigger: Trigger(kind: .doubleShortcut, keyCode: 45, modifiers: [.control, .option]),
-                               actions: [AutomationAction(id: identifier(pack: 5, rule: 1, action: 1), kind: .insertText,
-                                                          text: "Meeting notes\n\nTopic: \nNotes: \nNext steps: \n")])
+                               actions: [AutomationAction(.insertText("Meeting notes\n\nTopic: \nNotes: \nNext steps: \n"),
+                                                          id: identifier(pack: 5, rule: 1, action: 1))])
             ]
         ),
         RuleTemplate(
@@ -81,8 +81,8 @@ public enum RuleTemplates {
             rules: [
                 AutomationRule(id: identifier(pack: 6, rule: 1), name: "Take a short break", enabled: false,
                                group: "Built-in templates", trigger: Trigger(kind: .interval, intervalSeconds: 1_800),
-                               actions: [AutomationAction(id: identifier(pack: 6, rule: 1, action: 1), kind: .notification,
-                                                          text: "A gentle reminder to take a short break.")], cooldown: 1_800)
+                               actions: [AutomationAction(.notification("A gentle reminder to take a short break."),
+                                                          id: identifier(pack: 6, rule: 1, action: 1))], cooldown: 1_800)
             ]
         ),
         // Uses window layouts introduced in schema 2, so exports of this pack declare schema 2.
@@ -105,7 +105,7 @@ public enum RuleTemplates {
                                    operation: WindowOperation) -> AutomationRule {
         AutomationRule(id: identifier(pack: pack, rule: number), name: name, enabled: false,
                        group: "Built-in templates", trigger: Trigger(keyCode: keyCode, modifiers: [.control, .option]),
-                       actions: [AutomationAction(id: identifier(pack: pack, rule: number, action: 1), windowOperation: operation)])
+                       actions: [AutomationAction(.window(operation), id: identifier(pack: pack, rule: number, action: 1))])
     }
 
     /// Reserved UUID prefix with explicit pack, rule, and action slots. A zero action slot is a rule.

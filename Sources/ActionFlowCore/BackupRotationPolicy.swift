@@ -9,7 +9,7 @@ import Foundation
 /// ~10 minutes of edits ago), or from just before the last import or template. Restores never
 /// touch the backup. The store still rotates whenever the previous file is unreadable or no backup
 /// exists yet, so damaged bytes are always preserved.
-struct BackupRotationPolicy {
+struct BackupRotationPolicy: Sendable {
     static let interval: TimeInterval = 10 * 60
 
     /// System uptime of the last write that rotated the recovery backup in this app session.

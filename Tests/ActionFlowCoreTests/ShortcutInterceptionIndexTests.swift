@@ -28,7 +28,7 @@ final class ShortcutInterceptionIndexTests: XCTestCase {
         AutomationRule(enabled: enabled,
                        trigger: Trigger(kind: kind, keyCode: keyCode, modifiers: modifiers, passThrough: passThrough),
                        conditions: conditions,
-                       actions: [AutomationAction(kind: .delay, delaySeconds: 0)])
+                       actions: [AutomationAction(.delay(seconds: 0))])
     }
 
     private func indexConsumes(_ rules: [AutomationRule], keyCode: UInt16 = 123,

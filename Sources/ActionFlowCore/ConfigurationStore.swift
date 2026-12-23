@@ -1,25 +1,42 @@
 import Foundation
 import Darwin
 
-public enum ConfigurationStoreError: Error, LocalizedError, Equatable, Sendable {
+public enum ConfigurationStoreError: LocalizableError, Equatable, Sendable {
     case unsupportedSchema(Int)
     case fileTooLarge(maximumBytes: Int)
-    case invalidConfiguration([String])
+    case invalidConfiguration([ConfigurationIssue])
     case invalidFileURL
     case notRegularFile
+    case snapshotLimitReached
+    case tooManySnapshotFiles
+    case invalidSnapshotIdentifier
+    case unsafeSnapshotDirectory
+    case snapshotHistoryBusy
+    case exportOverLiveFile
+    case exportOverBackup
+    case exportIntoSnapshotHistory
 
-    public var errorDescription: String? {
+    public var message: LocalizableMessage {
         switch self {
         case .unsupportedSchema(let version):
-            return "Configuration schema \(version) is not supported. This app supports schema \(Configuration.currentSchemaVersion)."
+            return LocalizableMessage("Configuration schema %lld is not supported. This app supports schema %lld.",
+                                      .number(version), .number(Configuration.currentSchemaVersion))
         case .fileTooLarge(let bytes):
-            return "The configuration exceeds the \(bytes)-byte file limit."
-        case .invalidConfiguration(let errors):
-            return errors.joined(separator: "\n")
-        case .invalidFileURL:
-            return "Choose a local configuration file."
-        case .notRegularFile:
-            return "The configuration must be a regular file."
+            return LocalizableMessage("The configuration exceeds the %lld-byte file limit.", .number(bytes))
+        case .invalidConfiguration(let issues):
+            return .joined(issues.map(\.message), separator: "\n")
+        case .invalidFileURL: return "Choose a local configuration file."
+        case .notRegularFile: return "The configuration must be a regular file."
+        case .snapshotLimitReached:
+            return "Snapshot history is full. The limit is 10 snapshots; no snapshots were deleted."
+        case .tooManySnapshotFiles: return "Snapshot history exceeds the 10-snapshot limit. No files were changed."
+        case .invalidSnapshotIdentifier: return "Choose a snapshot with a canonical UUID identifier."
+        case .unsafeSnapshotDirectory:
+            return "Snapshot history must be an owner-only directory, not a symbolic link or shared folder."
+        case .snapshotHistoryBusy: return "Snapshot history is busy. Try again after the other operation finishes."
+        case .exportOverLiveFile: return "Export to a different file so the live configuration remains unchanged."
+        case .exportOverBackup: return "The backup file cannot be used as an export destination."
+        case .exportIntoSnapshotHistory: return "Snapshot history cannot be used as an export destination."
         }
     }
 }
@@ -35,11 +52,6 @@ public final class ConfigurationStore {
     public static let maximumFileBytes = 8 * 1_024 * 1_024
     public static let maximumSnapshots = 10
     private var historyURL: URL { url.appendingPathExtension("history") }
-    /// Reported when a file declares a schema older than the window layouts it contains.
-    /// Fixed text so it can be localized by exact match. It names the only combination possible while
-    /// schema 2 is the newest: content that needs schema 2 inside a file that declares schema 1.
-    public static let layoutSchemaMismatchMessage =
-        "This configuration uses window layouts that need schema 2, but the file declares schema 1."
     public let url: URL
     public var backupURL: URL { url.appendingPathExtension("backup") }
     private let lock = NSLock()
@@ -96,9 +108,9 @@ public final class ConfigurationStore {
             let keepsExistingBackup = !rotatingBackup && header != nil
                 && FileManager.default.fileExists(atPath: backupURL.path)
                 && (try? decode(previous)) != nil
-            if !keepsExistingBackup { try writePrivate(previous, to: backupURL) }
+            if !keepsExistingBackup { try write(previous, to: backupURL) }
         }
-        try writePrivate(data, to: url)
+        try write(data, to: url)
     }
 
     /// Imports remain in memory until the caller explicitly saves them. All execution opt-ins reset.
@@ -106,9 +118,7 @@ public final class ConfigurationStore {
         lock.lock()
         defer { lock.unlock() }
         var configuration = try decode(readBounded(source))
-        configuration.automationEnabled = false
-        configuration.allowScripts = false
-        configuration.launchAtLogin = false
+        configuration.revokeExecutionOptIns()
         return configuration
     }
 
@@ -123,9 +133,7 @@ public final class ConfigurationStore {
     private func restoreConfiguration(from data: Data) throws -> (configuration: Configuration, preservedCurrentFileURL: URL?) {
         try checkFileURL(url)
         var configuration = try decode(data)
-        configuration.automationEnabled = false
-        configuration.allowScripts = false
-        configuration.launchAtLogin = false
+        configuration.revokeExecutionOptIns()
         for index in configuration.rules.indices { configuration.rules[index].enabled = false }
         let restoredData = try encode(configuration)
 
@@ -138,16 +146,16 @@ public final class ConfigurationStore {
             }
             let archive = url.appendingPathExtension("before-restore-\(UUID().uuidString)")
             // Unlike the rotating backup, an existing recovery archive must never be overwritten.
-            try writePrivate(previous, to: archive, overwrite: false)
+            try write(previous, to: archive, publication: .creating)
             preservedURL = archive
         }
         // Do not call save(): it would replace our recovery source with the corrupt current file.
-        try writePrivate(restoredData, to: url)
+        try write(restoredData, to: url)
         return (configuration: configuration, preservedCurrentFileURL: preservedURL)
     }
 
     /// Explicit snapshots retain the configuration as supplied, including its opt-ins, but run nothing.
-    /// At capacity creation fails; this store never deletes or silently prunes user snapshots.
+    /// At capacity creation fails; snapshots are only ever deleted by an explicit `deleteSnapshot`.
     public func createSnapshot(configuration: Configuration) throws -> ConfigurationSnapshot {
         lock.lock()
         defer { lock.unlock() }
@@ -156,11 +164,12 @@ public final class ConfigurationStore {
             guard let descriptor else { throw ConfigurationStoreError.notRegularFile }
             let existing = try snapshotMetadata(in: descriptor)
             guard existing.count < Self.maximumSnapshots else {
-                throw ConfigurationStoreError.invalidConfiguration(["Snapshot history is full. The limit is 10 snapshots; no snapshots were deleted."])
+                throw ConfigurationStoreError.snapshotLimitReached
             }
             let id = UUID().uuidString
             let name = id + ".json"
-            try writePrivate(data, filename: name, directoryFD: descriptor, destination: historyURL.appendingPathComponent(name), overwrite: false)
+            try PrivateFile.write(data, filename: name, directoryFD: descriptor,
+                                  destination: historyURL.appendingPathComponent(name), publication: .creating)
             return try readSnapshotMetadata(name: name, directoryFD: descriptor)
         }
     }
@@ -178,16 +187,34 @@ public final class ConfigurationStore {
         lock.lock()
         defer { lock.unlock() }
         guard canonicalSnapshotID(id) else {
-            throw ConfigurationStoreError.invalidConfiguration(["Choose a snapshot with a canonical UUID identifier."])
+            throw ConfigurationStoreError.invalidSnapshotIdentifier
         }
         return try withHistoryDirectory(create: false) { descriptor in
-            guard let descriptor else { throw fileOperationError(ENOENT, url: historyURL) }
+            guard let descriptor else { throw PrivateFile.posixError(ENOENT, at: historyURL) }
             // Listing also refuses over-capacity directories and unsafe canonical entries.
             guard try snapshotMetadata(in: descriptor).contains(where: { $0.id == id }) else {
-                throw fileOperationError(ENOENT, url: historyURL.appendingPathComponent(id + ".json"))
+                throw PrivateFile.posixError(ENOENT, at: historyURL.appendingPathComponent(id + ".json"))
             }
             let data = try readSnapshot(name: id + ".json", directoryFD: descriptor)
             return try restoreConfiguration(from: data)
+        }
+    }
+
+    /// Deletes one snapshot. The live configuration, the backup and every other snapshot are untouched.
+    public func deleteSnapshot(id: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard canonicalSnapshotID(id) else { throw ConfigurationStoreError.invalidSnapshotIdentifier }
+        let name = id + ".json"
+        let source = historyURL.appendingPathComponent(name)
+        try withHistoryDirectory(create: false) { descriptor in
+            guard let descriptor else { throw PrivateFile.posixError(ENOENT, at: source) }
+            // Refuse links, directories and files of other users before removing the entry.
+            let file = try openSnapshot(name: name, directoryFD: descriptor)
+            defer { Darwin.close(file.descriptor) }
+            guard name.withCString({ Darwin.unlinkat(descriptor, $0, 0) }) == 0 else {
+                throw PrivateFile.posixError(errno, at: source)
+            }
         }
     }
 
@@ -201,16 +228,16 @@ public final class ConfigurationStore {
         let resolvedLive = url.resolvingSymlinksInPath().standardizedFileURL.path
         let resolvedBackup = backupURL.resolvingSymlinksInPath().standardizedFileURL.path
         if resolvedDestination == resolvedLive {
-            throw ConfigurationStoreError.invalidConfiguration(["Export to a different file so the live configuration remains unchanged."])
+            throw ConfigurationStoreError.exportOverLiveFile
         }
         if resolvedDestination == resolvedBackup {
-            throw ConfigurationStoreError.invalidConfiguration(["The backup file cannot be used as an export destination."])
+            throw ConfigurationStoreError.exportOverBackup
         }
         let resolvedHistory = historyURL.resolvingSymlinksInPath().standardizedFileURL.path
         if resolvedDestination == resolvedHistory || resolvedDestination.hasPrefix(resolvedHistory + "/") {
-            throw ConfigurationStoreError.invalidConfiguration(["Snapshot history cannot be used as an export destination."])
+            throw ConfigurationStoreError.exportIntoSnapshotHistory
         }
-        try writePrivate(data, to: destination)
+        try write(data, to: destination)
     }
 
     private func canonicalSnapshotID(_ id: String) -> Bool {
@@ -227,45 +254,45 @@ public final class ConfigurationStore {
         }
         guard parentFD >= 0 else {
             if !create && errno == ENOENT { return try body(nil) }
-            throw fileOperationError(errno, url: parent)
+            throw PrivateFile.posixError(errno, at: parent)
         }
         defer { Darwin.close(parentFD) }
         let name = historyURL.lastPathComponent
         if create {
             let result = name.withCString { Darwin.mkdirat(parentFD, $0, mode_t(0o700)) }
-            if result != 0 && errno != EEXIST { throw fileOperationError(errno, url: historyURL) }
+            if result != 0 && errno != EEXIST { throw PrivateFile.posixError(errno, at: historyURL) }
         }
         let descriptor = name.withCString {
             Darwin.openat(parentFD, $0, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         }
         guard descriptor >= 0 else {
             if !create && errno == ENOENT { return try body(nil) }
-            throw fileOperationError(errno, url: historyURL)
+            throw PrivateFile.posixError(errno, at: historyURL)
         }
         defer { Darwin.close(descriptor) }
         var info = stat()
-        guard Darwin.fstat(descriptor, &info) == 0 else { throw fileOperationError(errno, url: historyURL) }
+        guard Darwin.fstat(descriptor, &info) == 0 else { throw PrivateFile.posixError(errno, at: historyURL) }
         guard info.st_uid == getuid(), info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
               info.st_mode & 0o077 == 0 else {
-            throw ConfigurationStoreError.invalidConfiguration(["Snapshot history must be an owner-only directory, not a symbolic link or shared folder."])
+            throw ConfigurationStoreError.unsafeSnapshotDirectory
         }
-        guard Darwin.fchmod(descriptor, mode_t(0o700)) == 0 else { throw fileOperationError(errno, url: historyURL) }
+        guard Darwin.fchmod(descriptor, mode_t(0o700)) == 0 else { throw PrivateFile.posixError(errno, at: historyURL) }
         let lockFD = Darwin.openat(descriptor, ".lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, mode_t(0o600))
-        guard lockFD >= 0 else { throw fileOperationError(errno, url: historyURL) }
+        guard lockFD >= 0 else { throw PrivateFile.posixError(errno, at: historyURL) }
         defer { Darwin.close(lockFD) }
         var lockInfo = stat()
-        guard Darwin.fstat(lockFD, &lockInfo) == 0 else { throw fileOperationError(errno, url: historyURL) }
+        guard Darwin.fstat(lockFD, &lockInfo) == 0 else { throw PrivateFile.posixError(errno, at: historyURL) }
         guard lockInfo.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), lockInfo.st_uid == getuid(), lockInfo.st_nlink == 1 else {
             throw ConfigurationStoreError.notRegularFile
         }
-        guard Darwin.fchmod(lockFD, mode_t(0o600)) == 0 else { throw fileOperationError(errno, url: historyURL) }
+        guard Darwin.fchmod(lockFD, mode_t(0o600)) == 0 else { throw PrivateFile.posixError(errno, at: historyURL) }
         // These synchronous APIs are used by the main actor. Never wait for another process.
         while flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
             if errno == EINTR { continue }
             if errno == EWOULDBLOCK || errno == EAGAIN {
-                throw ConfigurationStoreError.invalidConfiguration(["Snapshot history is busy. Try again after the other operation finishes."])
+                throw ConfigurationStoreError.snapshotHistoryBusy
             }
-            throw fileOperationError(errno, url: historyURL)
+            throw PrivateFile.posixError(errno, at: historyURL)
         }
         defer { _ = flock(lockFD, LOCK_UN) }
         return try body(descriptor)
@@ -273,11 +300,11 @@ public final class ConfigurationStore {
 
     private func snapshotMetadata(in directoryFD: Int32) throws -> [ConfigurationSnapshot] {
         let duplicate = Darwin.dup(directoryFD)
-        guard duplicate >= 0 else { throw fileOperationError(errno, url: historyURL) }
+        guard duplicate >= 0 else { throw PrivateFile.posixError(errno, at: historyURL) }
         guard let directory = Darwin.fdopendir(duplicate) else {
             let code = errno
             Darwin.close(duplicate)
-            throw fileOperationError(code, url: historyURL)
+            throw PrivateFile.posixError(code, at: historyURL)
         }
         defer { Darwin.closedir(directory) }
         Darwin.rewinddir(directory)
@@ -285,7 +312,7 @@ public final class ConfigurationStore {
         while true {
             errno = 0
             guard let entry = Darwin.readdir(directory) else {
-                if errno != 0 { throw fileOperationError(errno, url: historyURL) }
+                if errno != 0 { throw PrivateFile.posixError(errno, at: historyURL) }
                 break
             }
             let name = withUnsafePointer(to: &entry.pointee.d_name) {
@@ -293,7 +320,7 @@ public final class ConfigurationStore {
             }
             guard name.hasSuffix(".json"), canonicalSnapshotID(String(name.dropLast(5))) else { continue }
             guard snapshots.count < Self.maximumSnapshots else {
-                throw ConfigurationStoreError.invalidConfiguration(["Snapshot history exceeds the 10-snapshot limit. No files were changed."])
+                throw ConfigurationStoreError.tooManySnapshotFiles
             }
             snapshots.append(try readSnapshotMetadata(name: name, directoryFD: directoryFD))
         }
@@ -305,12 +332,12 @@ public final class ConfigurationStore {
     private func openSnapshot(name: String, directoryFD: Int32) throws -> (descriptor: Int32, info: stat) {
         let source = historyURL.appendingPathComponent(name)
         let descriptor = name.withCString { Darwin.openat(directoryFD, $0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
-        guard descriptor >= 0 else { throw fileOperationError(errno, url: source) }
+        guard descriptor >= 0 else { throw PrivateFile.posixError(errno, at: source) }
         var info = stat()
         guard Darwin.fstat(descriptor, &info) == 0 else {
             let code = errno
             Darwin.close(descriptor)
-            throw fileOperationError(code, url: source)
+            throw PrivateFile.posixError(code, at: source)
         }
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_uid == getuid(),
               info.st_nlink == 1, info.st_mode & 0o077 == 0 else {
@@ -368,42 +395,34 @@ public final class ConfigurationStore {
         }
         var configuration = try decoder.decode(Configuration.self, from: data)
         guard header.schemaVersion >= configuration.minimumSchemaVersion else {
-            throw ConfigurationStoreError.invalidConfiguration([Self.layoutSchemaMismatchMessage])
+            throw ConfigurationStoreError.invalidConfiguration([.layoutNeedsNewerSchema])
         }
         configuration.schemaVersion = Configuration.currentSchemaVersion
         try validate(configuration)
         return (configuration: configuration, declaredSchemaVersion: header.schemaVersion)
     }
 
-    /// The exact content checks `save` applies before writing, without touching any file.
-    /// Empty means `save` will not reject the configuration for its content. (Size limits and file errors are separate.)
-    public static func validationErrors(for configuration: Configuration) -> [String] {
-        guard let failure = validationFailure(for: configuration) else { return [] }
-        if case .invalidConfiguration(let errors) = failure { return errors }
-        return [failure.errorDescription ?? ""]
-    }
-
-    private func validate(_ configuration: Configuration) throws {
-        if let failure = ConfigurationStore.validationFailure(for: configuration) { throw failure }
-    }
-
-    /// Shared by `validate` and `validationErrors` so the two can never drift apart.
-    private static func validationFailure(for configuration: Configuration) -> ConfigurationStoreError? {
+    /// The content check `save` applies before writing, without touching any file. Nil means `save` will
+    /// not reject the configuration for its content. (Size limits and file errors are separate.)
+    public static func contentError(in configuration: Configuration) -> ConfigurationStoreError? {
         guard Configuration.supportedSchemaVersions.contains(configuration.schemaVersion) else {
             return .unsupportedSchema(configuration.schemaVersion)
         }
-        guard configuration.rules.count <= RuleValidator.maximumRules else {
-            return .invalidConfiguration(["A configuration cannot have more than 1000 rules."])
-        }
-        var errors: [String] = []
+        guard configuration.rules.count <= RuleLimits.rules else { return .invalidConfiguration([.tooManyRules]) }
+        var issues: [ConfigurationIssue] = []
         if Set(configuration.rules.map(\.id)).count != configuration.rules.count {
-            errors.append("Rule identifiers must be unique.")
+            issues.append(.duplicateRuleIdentifiers)
         }
         for (index, rule) in configuration.rules.enumerated() {
-            let ruleErrors = rule.enabled ? RuleValidator.validate(rule) : RuleValidator.structuralErrors(rule)
-            errors.append(contentsOf: ruleErrors.map { "Rule \(index + 1) (\(rule.name.prefix(80))): \($0)" })
+            issues += RuleValidator.storageIssues(in: rule).map {
+                .rule(number: index + 1, id: rule.id, name: rule.name, issue: $0)
+            }
         }
-        return errors.isEmpty ? nil : .invalidConfiguration(errors)
+        return issues.isEmpty ? nil : .invalidConfiguration(issues)
+    }
+
+    private func validate(_ configuration: Configuration) throws {
+        if let error = Self.contentError(in: configuration) { throw error }
     }
 
     private func readBounded(_ source: URL) throws -> Data {
@@ -435,83 +454,9 @@ public final class ConfigurationStore {
         guard candidate.isFileURL else { throw ConfigurationStoreError.invalidFileURL }
     }
 
-    /// Stage private bytes beside the destination, then publish only a complete, synced file.
-    /// Backup and live-file commits remain separate: a failed backup commit prevents the live write.
-    private func writePrivate(_ data: Data, to destination: URL, overwrite: Bool = true) throws {
+    /// Backup and live-file commits are separate: a failed backup commit prevents the live write.
+    private func write(_ data: Data, to destination: URL, publication: PrivateFile.Publication = .replacing) throws {
         try checkFileURL(destination)
-        let directory = destination.deletingLastPathComponent()
-        let filename = destination.lastPathComponent
-        let directoryFD = directory.withUnsafeFileSystemRepresentation { path in
-            path.map { Darwin.open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) } ?? -1
-        }
-        guard directoryFD >= 0 else { throw fileOperationError(errno, url: directory) }
-        defer { Darwin.close(directoryFD) }
-        try writePrivate(data, filename: filename, directoryFD: directoryFD, destination: destination, overwrite: overwrite)
-    }
-
-    private func writePrivate(_ data: Data, filename: String, directoryFD: Int32, destination: URL, overwrite: Bool) throws {
-        let temporaryName = ".actionflow-write-\(UUID().uuidString)"
-        var descriptor = temporaryName.withCString {
-            Darwin.openat(directoryFD, $0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-        }
-        guard descriptor >= 0 else { throw fileOperationError(errno, url: destination) }
-        var identity = stat()
-        let identified = Darwin.fstat(descriptor, &identity) == 0
-        defer {
-            if descriptor >= 0 { Darwin.close(descriptor) }
-            // Never delete a substituted entry. The pinned directory and inode identify our file.
-            if identified {
-                var current = stat()
-                let matches = temporaryName.withCString {
-                    Darwin.fstatat(directoryFD, $0, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
-                        current.st_dev == identity.st_dev && current.st_ino == identity.st_ino
-                }
-                if matches {
-                    _ = temporaryName.withCString { Darwin.unlinkat(directoryFD, $0, 0) }
-                }
-            }
-        }
-        guard identified else { throw fileOperationError(errno, url: destination) }
-        // Creation is at most 0600 even under umask 000; fix restrictive umasks before any data.
-        guard Darwin.fchmod(descriptor, mode_t(0o600)) == 0 else {
-            throw fileOperationError(errno, url: destination)
-        }
-        try data.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { return }
-            var offset = 0
-            while offset < bytes.count {
-                let count = Darwin.write(descriptor, base.advanced(by: offset), bytes.count - offset)
-                if count < 0 {
-                    if errno == EINTR { continue }
-                    throw fileOperationError(errno, url: destination)
-                }
-                guard count > 0 else { throw fileOperationError(EIO, url: destination) }
-                offset += count
-            }
-        }
-        while Darwin.fsync(descriptor) != 0 {
-            if errno == EINTR { continue }
-            throw fileOperationError(errno, url: destination)
-        }
-        let closeResult = Darwin.close(descriptor)
-        let closeError = errno
-        descriptor = -1 // close must not be retried; the descriptor may already have been reused.
-        guard closeResult == 0 else { throw fileOperationError(closeError, url: destination) }
-
-        let published = temporaryName.withCString { temporaryPath in
-            filename.withCString { finalPath in
-                if overwrite {
-                    return Darwin.renameat(directoryFD, temporaryPath, directoryFD, finalPath)
-                }
-                // Publishing an archive by hard link is atomic and fails if its name exists.
-                return Darwin.linkat(directoryFD, temporaryPath, directoryFD, finalPath, 0)
-            }
-        }
-        guard published == 0 else { throw fileOperationError(errno, url: destination) }
-        // No fallible operation follows publication. The defer only removes our staging link.
-    }
-
-    private func fileOperationError(_ code: Int32, url: URL) -> NSError {
-        NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSFilePathErrorKey: url.path])
+        try PrivateFile.write(data, to: destination, publication: publication)
     }
 }

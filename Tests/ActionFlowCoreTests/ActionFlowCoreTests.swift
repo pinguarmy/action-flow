@@ -32,14 +32,14 @@ final class ActionFlowCoreTests: XCTestCase {
         XCTAssertFalse(configuration.rules.isEmpty)
         for rule in configuration.rules {
             XCTAssertFalse(rule.enabled)
-            XCTAssertTrue(RuleValidator.validate(rule).isEmpty, "Invalid sample: \(rule.name)")
+            XCTAssertTrue(ruleErrors(rule).isEmpty, "Invalid sample: \(rule.name)")
         }
     }
 
     func testEveryModelRoundTripsThroughJSON() throws {
         for triggerKind in TriggerKind.allCases {
             for actionKind in ActionKind.allCases {
-                let rule = AutomationRule(trigger: Trigger(kind: triggerKind), actions: [AutomationAction(kind: actionKind)])
+                let rule = AutomationRule(trigger: Trigger(kind: triggerKind), actions: [AutomationAction(ActionContent(defaultFor: actionKind))])
                 let data = try JSONEncoder().encode(rule)
                 XCTAssertEqual(try JSONDecoder().decode(AutomationRule.self, from: data), rule)
             }
@@ -66,7 +66,7 @@ final class ActionFlowCoreTests: XCTestCase {
         rule.trigger.modifiers = [.shift]
         rule.trigger.keyCode = 128
         rule.actions = []
-        let errors = RuleValidator.validate(rule)
+        let errors = ruleErrors(rule)
         XCTAssertTrue(errors.contains(where: { $0.contains("name") }))
         XCTAssertTrue(errors.contains(where: { $0.contains("Command, Option, or Control") }))
         XCTAssertTrue(errors.contains(where: { $0.contains("Key code") }))
@@ -75,12 +75,12 @@ final class ActionFlowCoreTests: XCTestCase {
 
     func testValidatorRejectsUnsafeURLSchemesAndAllowsWebAndMail() {
         for text in ["file:///etc/passwd", "javascript:alert(1)", "sh:command", "https://", "not a URL", "mailto:"] {
-            let rule = AutomationRule(actions: [AutomationAction(kind: .openURL, text: text)])
-            XCTAssertFalse(RuleValidator.validate(rule).isEmpty, "Accepted \(text)")
+            let rule = AutomationRule(actions: [AutomationAction(.openURL(text))])
+            XCTAssertFalse(ruleErrors(rule).isEmpty, "Accepted \(text)")
         }
         for text in ["https://example.com/path?q=test", "http://localhost:8080", "mailto:person@example.com"] {
-            let rule = AutomationRule(actions: [AutomationAction(kind: .openURL, text: text)])
-            XCTAssertTrue(RuleValidator.validate(rule).isEmpty, "Rejected \(text)")
+            let rule = AutomationRule(actions: [AutomationAction(.openURL(text))])
+            XCTAssertTrue(ruleErrors(rule).isEmpty, "Rejected \(text)")
         }
     }
 
@@ -93,8 +93,8 @@ final class ActionFlowCoreTests: XCTestCase {
             "mailto:person@example.com,other%40example.com?body=Hello%20there"
         ]
         for text in accepted {
-            let rule = AutomationRule(actions: [AutomationAction(kind: .openURL, text: text)])
-            XCTAssertTrue(RuleValidator.validate(rule).isEmpty, "Rejected opaque mailto URI: \(text)")
+            let rule = AutomationRule(actions: [AutomationAction(.openURL(text))])
+            XCTAssertTrue(ruleErrors(rule).isEmpty, "Rejected opaque mailto URI: \(text)")
         }
         let rejected = [
             "mailto:", "mailto:?subject=Hello", "MAILTO:?to=person@example.com",
@@ -104,73 +104,73 @@ final class ActionFlowCoreTests: XCTestCase {
             "mailto://person@example.com", "mailto:person@example.com,"
         ]
         for text in rejected {
-            let rule = AutomationRule(actions: [AutomationAction(kind: .openURL, text: text)])
-            XCTAssertFalse(RuleValidator.validate(rule).isEmpty, "Accepted invalid mailto URI: \(text)")
+            let rule = AutomationRule(actions: [AutomationAction(.openURL(text))])
+            XCTAssertFalse(ruleErrors(rule).isEmpty, "Accepted invalid mailto URI: \(text)")
         }
     }
 
     func testValidatorBoundsTimingsAndRejectsNonFiniteValues() {
         for interval in [0.0, 0.9, 86_401, Double.infinity, Double.nan] {
             let rule = AutomationRule(trigger: Trigger(kind: .interval, intervalSeconds: interval))
-            XCTAssertFalse(RuleValidator.validate(rule).isEmpty)
+            XCTAssertFalse(ruleErrors(rule).isEmpty)
         }
         for interval in [1.0, 60, 86_400] {
-            XCTAssertTrue(RuleValidator.validate(AutomationRule(trigger: Trigger(kind: .interval, intervalSeconds: interval))).isEmpty)
+            XCTAssertTrue(ruleErrors(AutomationRule(trigger: Trigger(kind: .interval, intervalSeconds: interval))).isEmpty)
         }
         for delay in [-1.0, 61, Double.nan] {
-            XCTAssertFalse(RuleValidator.validate(AutomationRule(actions: [AutomationAction(kind: .delay, delaySeconds: delay)])).isEmpty)
+            XCTAssertFalse(ruleErrors(AutomationRule(actions: [AutomationAction(.delay(seconds: delay))])).isEmpty)
         }
         for cooldown in [-1.0, 86_401, Double.infinity] {
-            XCTAssertFalse(RuleValidator.validate(AutomationRule(cooldown: cooldown)).isEmpty)
+            XCTAssertFalse(ruleErrors(AutomationRule(cooldown: cooldown)).isEmpty)
         }
     }
 
     func testValidatorBoundsMouseButtonsAndAppIdentifiers() {
-        XCTAssertFalse(RuleValidator.validate(AutomationRule(trigger: Trigger(kind: .mouseButton, mouseButton: -1))).isEmpty)
-        XCTAssertFalse(RuleValidator.validate(AutomationRule(trigger: Trigger(kind: .mouseButton, mouseButton: 32))).isEmpty)
-        XCTAssertTrue(RuleValidator.validate(AutomationRule(trigger: Trigger(kind: .mouseButton, mouseButton: 2))).isEmpty)
+        XCTAssertFalse(ruleErrors(AutomationRule(trigger: Trigger(kind: .mouseButton, mouseButton: -1))).isEmpty)
+        XCTAssertFalse(ruleErrors(AutomationRule(trigger: Trigger(kind: .mouseButton, mouseButton: 32))).isEmpty)
+        XCTAssertTrue(ruleErrors(AutomationRule(trigger: Trigger(kind: .mouseButton, mouseButton: 2))).isEmpty)
         for identifier in ["", "Safari", "com..apple", "com.apple/Safari", " com.apple.Safari"] {
-            XCTAssertFalse(RuleValidator.validate(AutomationRule(actions: [AutomationAction(kind: .launchApp, text: identifier)])).isEmpty)
+            XCTAssertFalse(ruleErrors(AutomationRule(actions: [AutomationAction(.launchApp(bundleIdentifier: identifier))])).isEmpty)
         }
-        XCTAssertTrue(RuleValidator.validate(AutomationRule(actions: [AutomationAction(kind: .launchApp, text: "com.apple.Safari")])).isEmpty)
+        XCTAssertTrue(ruleErrors(AutomationRule(actions: [AutomationAction(.launchApp(bundleIdentifier: "com.apple.Safari"))])).isEmpty)
     }
 
     func testValidatorDetectsImpossibleConditions() {
         let conditions = RuleConditions(appBundleIdentifiers: ["com.apple.Safari"], excludedAppBundleIdentifiers: ["com.apple.Safari"])
-        XCTAssertTrue(RuleValidator.validate(AutomationRule(conditions: conditions)).contains(where: { $0.contains("every included app") }))
+        XCTAssertTrue(ruleErrors(AutomationRule(conditions: conditions)).contains(where: { $0.contains("every included app") }))
         let appRule = AutomationRule(trigger: Trigger(kind: .appActivated, appBundleIdentifier: "com.apple.Safari"),
                                      conditions: RuleConditions(appBundleIdentifiers: ["com.apple.Terminal"]))
-        XCTAssertTrue(RuleValidator.validate(appRule).contains(where: { $0.contains("activation trigger") }))
+        XCTAssertTrue(ruleErrors(appRule).contains(where: { $0.contains("activation trigger") }))
     }
 
     func testConflictDetectionOnlyIncludesEnabledOverlappingTriggers() {
         var first = AutomationRule(name: "First", enabled: true)
         var second = AutomationRule(name: "Second", enabled: true)
-        XCTAssertEqual(RuleValidator.conflicts(in: [first, second]).count, 1)
+        XCTAssertEqual(conflictMessages(in: [first, second]).count, 1)
         second.enabled = false
-        XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
         second.enabled = true
         second.trigger.keyCode = 1
-        XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
         second.trigger = first.trigger
         first.conditions = RuleConditions(appBundleIdentifiers: ["com.apple.Safari"])
         second.conditions = RuleConditions(appBundleIdentifiers: ["com.apple.Terminal"])
-        XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
         second.conditions = RuleConditions(excludedAppBundleIdentifiers: ["com.apple.Safari"])
-        XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
         second.conditions = RuleConditions()
-        XCTAssertEqual(RuleValidator.conflicts(in: [first, second]).count, 1)
+        XCTAssertEqual(conflictMessages(in: [first, second]).count, 1)
     }
 
     func testConflictDetectionRespectsModifiersAndAppActivation() {
         var first = AutomationRule(name: "First", enabled: true, trigger: Trigger(kind: .mouseButton))
         var second = AutomationRule(name: "Second", enabled: true, trigger: Trigger(kind: .mouseButton, modifiers: [.command]))
-        XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
         first.trigger = Trigger(kind: .appActivated, appBundleIdentifier: "com.apple.Safari")
         second.trigger = first.trigger
-        XCTAssertEqual(RuleValidator.conflicts(in: [first, second]).count, 1)
+        XCTAssertEqual(conflictMessages(in: [first, second]).count, 1)
         second.conditions.excludedAppBundleIdentifiers = ["com.apple.Safari"]
-        XCTAssertTrue(RuleValidator.conflicts(in: [first, second]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [first, second]).isEmpty)
     }
 
     func testMissingConfigurationReturnsSafeDefaultsWithoutWriting() throws {
@@ -281,11 +281,11 @@ final class ActionFlowCoreTests: XCTestCase {
         duplicateActions.actions = [rule.actions[0], rule.actions[0]]
         XCTAssertThrowsError(try store.save(Configuration(rules: [duplicateActions])))
         var longText = rule
-        longText.actions = [AutomationAction(kind: .insertText, text: String(repeating: "x", count: RuleValidator.maximumTextBytes + 1))]
+        longText.actions = [AutomationAction(.insertText(String(repeating: "x", count: RuleLimits.storedTextBytes + 1)))]
         XCTAssertThrowsError(try store.save(Configuration(rules: [longText])))
-        let manyActions = AutomationRule(actions: (0...RuleValidator.maximumActionsPerRule).map { _ in AutomationAction() })
+        let manyActions = AutomationRule(actions: (0...RuleLimits.actionsPerRule).map { _ in AutomationAction(.window(.leftHalf)) })
         XCTAssertThrowsError(try store.save(Configuration(rules: [manyActions])))
-        let manyRules = (0...RuleValidator.maximumRules).map { _ in AutomationRule() }
+        let manyRules = (0...RuleLimits.rules).map { _ in AutomationRule() }
         XCTAssertThrowsError(try store.save(Configuration(rules: manyRules)))
         let nonFinite = AutomationRule(cooldown: .nan)
         XCTAssertThrowsError(try store.save(Configuration(rules: [nonFinite])))
@@ -441,24 +441,24 @@ final class ActionFlowCoreTests: XCTestCase {
     }
 
     func testSummariesHaveReadableNamesWithoutLeakingScripts() {
-        XCTAssertEqual(Trigger(keyCode: 123).summary, "⌃⌥←")
-        XCTAssertEqual(AutomationAction(windowOperation: .leftHalf).summary, "Left half")
-        XCTAssertFalse(AutomationAction(kind: .shellScript, text: "secret command").summary.contains("secret"))
-        XCTAssertEqual(KeyCodeLabel.label(for: 65535), "Key 65535")
+        XCTAssertEqual(Trigger(keyCode: 123).summary.english, "⌃⌥←")
+        XCTAssertEqual(AutomationAction(.window(.leftHalf)).summary.english, "Left half")
+        XCTAssertFalse(AutomationAction(.shellScript("secret command")).summary.english.contains("secret"))
+        XCTAssertEqual(KeyCodeLabel.label(for: 65535).english, "Key 65535")
     }
 
     func testExtendedFunctionAndKeypadKeysHaveReadableLabels() {
-        XCTAssertEqual(KeyCodeLabel.label(for: 105), "F13")
-        XCTAssertEqual(KeyCodeLabel.label(for: 64), "F17")
-        XCTAssertEqual(KeyCodeLabel.label(for: 90), "F20")
-        XCTAssertEqual(KeyCodeLabel.label(for: 114), "Help")
-        XCTAssertEqual(KeyCodeLabel.label(for: 10), "§")
-        XCTAssertEqual(KeyCodeLabel.label(for: 76), "Keypad Enter")
-        XCTAssertEqual(KeyCodeLabel.label(for: 78), "Keypad −")
-        XCTAssertEqual(KeyCodeLabel.label(for: 82), "Keypad 0")
-        XCTAssertEqual(KeyCodeLabel.label(for: 92), "Keypad 9")
-        XCTAssertEqual(Trigger(keyCode: 113).summary, "⌃⌥F15")
-        XCTAssertEqual(KeyCodeLabel.label(for: 127), "Key 127")
-        XCTAssertEqual(KeyCodeLabel.label(for: 27), "−")
+        XCTAssertEqual(KeyCodeLabel.label(for: 105).english, "F13")
+        XCTAssertEqual(KeyCodeLabel.label(for: 64).english, "F17")
+        XCTAssertEqual(KeyCodeLabel.label(for: 90).english, "F20")
+        XCTAssertEqual(KeyCodeLabel.label(for: 114).english, "Help")
+        XCTAssertEqual(KeyCodeLabel.label(for: 10).english, "§")
+        XCTAssertEqual(KeyCodeLabel.label(for: 76).english, "Keypad Enter")
+        XCTAssertEqual(KeyCodeLabel.label(for: 78).english, "Keypad −")
+        XCTAssertEqual(KeyCodeLabel.label(for: 82).english, "Keypad 0")
+        XCTAssertEqual(KeyCodeLabel.label(for: 92).english, "Keypad 9")
+        XCTAssertEqual(Trigger(keyCode: 113).summary.english, "⌃⌥F15")
+        XCTAssertEqual(KeyCodeLabel.label(for: 127).english, "Key 127")
+        XCTAssertEqual(KeyCodeLabel.label(for: 27).english, "−")
     }
 }

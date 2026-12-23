@@ -2,6 +2,7 @@
   "allowScripts" : false,
   "automationEnabled" : false,
   "launchAtLogin" : false,
+  "resumeAfterInterruption" : false,
   "rules" : [
     {
       "actions" : [

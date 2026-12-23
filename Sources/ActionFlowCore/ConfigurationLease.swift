@@ -1,13 +1,13 @@
 import Foundation
 import Darwin
 
-public enum ConfigurationLeaseError: Error, LocalizedError, Equatable, Sendable {
+public enum ConfigurationLeaseError: LocalizableError, Equatable, Sendable {
     case busy
     case unsafeFile
     case invalidURL
     case system(Int32)
 
-    public var errorDescription: String? {
+    public var message: LocalizableMessage {
         switch self {
         case .busy:
             return "Another ActionFlow instance holds the configuration writer lease. This instance is read-only."
@@ -16,7 +16,7 @@ public enum ConfigurationLeaseError: Error, LocalizedError, Equatable, Sendable 
         case .invalidURL:
             return "The configuration writer lease requires a local file URL."
         case .system(let code):
-            return "Could not acquire the configuration writer lease, POSIX error \(code)."
+            return LocalizableMessage("Could not acquire the configuration writer lease, POSIX error %lld.", .number(Int(code)))
         }
     }
 }

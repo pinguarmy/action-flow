@@ -8,7 +8,7 @@ final class DoubleShortcutTests: XCTestCase {
 
     private func rule(kind: TriggerKind = .doubleShortcut, cooldown: Double = 0) -> AutomationRule {
         AutomationRule(enabled: true, trigger: Trigger(kind: kind, keyCode: 0, modifiers: [.command]),
-                       actions: [AutomationAction(kind: .delay, delaySeconds: 0)], cooldown: cooldown)
+                       actions: [AutomationAction(.delay(seconds: 0))], cooldown: cooldown)
     }
 
     func testDoublePressIncludesExactBoundaryAndConsumesNonoverlappingPairs() {
@@ -142,19 +142,19 @@ final class DoubleShortcutTests: XCTestCase {
 
     func testValidationRequirementsAndSingleDoubleConflictWarnings() {
         var double = rule()
-        XCTAssertTrue(RuleValidator.validate(double).isEmpty)
+        XCTAssertTrue(ruleErrors(double).isEmpty)
         XCTAssertEqual(RuleRequirements.capabilities(for: double, automatic: true), [.inputMonitoring])
         XCTAssertTrue(RuleRequirements.capabilities(for: double, automatic: false).isEmpty)
         double.trigger.modifiers = [.shift]
-        XCTAssertFalse(RuleValidator.validate(double).isEmpty)
+        XCTAssertFalse(ruleErrors(double).isEmpty)
         double.trigger.modifiers = [.command]
         let single = rule(kind: .shortcut)
         let otherDouble = rule()
-        XCTAssertEqual(RuleValidator.conflicts(in: [single, double, otherDouble]).count, 3)
+        XCTAssertEqual(conflictMessages(in: [single, double, otherDouble]).count, 3)
         double.conditions.excludedAppBundleIdentifiers = [context.bundleIdentifier]
         var scopedSingle = single
         scopedSingle.conditions.appBundleIdentifiers = [context.bundleIdentifier]
-        XCTAssertTrue(RuleValidator.conflicts(in: [scopedSingle, double]).isEmpty)
+        XCTAssertTrue(conflictMessages(in: [scopedSingle, double]).isEmpty)
     }
 
     func testOldTriggerJSONIsUnchangedAndNewKindNeedsNoNewProperties() throws {
@@ -174,7 +174,7 @@ final class DoubleShortcutTests: XCTestCase {
         let newObject = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         XCTAssertEqual(Set(newObject.keys), Set(oldObject.allKeys.compactMap { $0 as? String }).union(["passThrough"]))
         XCTAssertEqual(newObject["kind"] as? String, "doubleShortcut")
-        XCTAssertEqual(trigger.summary, "⌘A × 2")
+        XCTAssertEqual(trigger.summary.english, "⌘A × 2")
         XCTAssertEqual(TriggerKind.doubleShortcut.title, "Double-press shortcut")
     }
 }

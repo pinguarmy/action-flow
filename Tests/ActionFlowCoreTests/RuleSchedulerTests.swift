@@ -4,7 +4,7 @@ import XCTest
 final class RuleSchedulerTests: XCTestCase {
     let app = ExecutionContext(processIdentifier: 100, bundleIdentifier: "com.example.Editor")
     func rule(_ name: String = "Test", kind: TriggerKind = .shortcut) -> AutomationRule {
-        AutomationRule(name:name, enabled:true, trigger:Trigger(kind:kind, keyCode:0,modifiers:[.command],intervalSeconds:2,appBundleIdentifier:"com.example.Editor"), actions:[AutomationAction(kind:.delay,delaySeconds:0)])
+        AutomationRule(name:name, enabled:true, trigger:Trigger(kind:kind, keyCode:0,modifiers:[.command],intervalSeconds:2,appBundleIdentifier:"com.example.Editor"), actions:[AutomationAction(.delay(seconds: 0))])
     }
     func testAutomaticEligibilityFailsClosed() {
         XCTAssertTrue(RuleScheduler.canAutomaticallyRun(context:app,editorBundleIdentifier:"io.github.pinguarmy.actionflow",automationEnabled:true,isRecording:false,isPreparingManualRun:false))
@@ -34,28 +34,5 @@ final class RuleSchedulerTests: XCTestCase {
         var scheduler=RuleScheduler();let r=rule(kind:.appActivated)
         XCTAssertEqual(scheduler.candidates(for:TriggerSignal(kind:.appActivated,appBundleIdentifier:"COM.EXAMPLE.EDITOR"),rules:[r],context:app,now:1).count,1)
         XCTAssertTrue(scheduler.candidates(for:TriggerSignal(kind:.appActivated,appBundleIdentifier:"com.other.App"),rules:[r],context:app,now:10).isEmpty)
-    }
-    func testQueueIsFIFOAndDeduplicated() {
-        var queue=RuleExecutionQueue(capacity:2);let a=rule("A"),b=rule("B"),c=rule("C")
-        XCTAssertTrue(queue.append(a,context:app,runningRuleID:nil))
-        XCTAssertFalse(queue.append(a,context:app,runningRuleID:nil))
-        XCTAssertTrue(queue.append(b,context:app,runningRuleID:nil))
-        XCTAssertFalse(queue.append(c,context:app,runningRuleID:nil))
-        XCTAssertEqual(queue.next(rules:[a,b,c],context:app)?.id,a.id)
-        XCTAssertEqual(queue.next(rules:[a,b,c],context:app)?.id,b.id)
-    }
-    func testQueueRejectsChangedProcessEvenWithSameBundle() {
-        var queue=RuleExecutionQueue();let r=rule()
-        queue.append(r,context:app,runningRuleID:nil)
-        XCTAssertNil(queue.next(rules:[r],context:ExecutionContext(processIdentifier:101,bundleIdentifier:app.bundleIdentifier)))
-        XCTAssertEqual(queue.count,0)
-    }
-    func testQueueSkipsDeletedDisabledAndRunningRules() {
-        var queue=RuleExecutionQueue();var r=rule()
-        XCTAssertFalse(queue.append(r,context:app,runningRuleID:r.id))
-        queue.append(r,context:app,runningRuleID:nil);r.enabled=false
-        XCTAssertNil(queue.next(rules:[r],context:app))
-        r.enabled=true;queue.append(r,context:app,runningRuleID:nil)
-        XCTAssertNil(queue.next(rules:[],context:app))
     }
 }
