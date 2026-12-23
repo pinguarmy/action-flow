@@ -166,12 +166,12 @@ final class KeyboardInterceptor: @unchecked Sendable {
         let ready = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
         // Core Foundation ports and sources may be used from any thread.
-        nonisolated(unsafe) let tap = tap, source = source
+        nonisolated(unsafe) let threadTap = tap, threadSource = source
         let thread = Thread {
             let loop = CFRunLoopGetCurrent()
             context.runLoop = loop
-            CFRunLoopAddSource(loop, source, .defaultMode)
-            CGEvent.tapEnable(tap: tap, enable: true)
+            CFRunLoopAddSource(loop, threadSource, .defaultMode)
+            CGEvent.tapEnable(tap: threadTap, enable: true)
             ready.signal()
             // CFRunLoopStop can arrive before the loop runs (it is then a no-op), so the stop flag is the
             // truth and the finite timeout is only a safety net; stop() also repeats CFRunLoopStop.
@@ -179,7 +179,7 @@ final class KeyboardInterceptor: @unchecked Sendable {
                 let result = CFRunLoopRunInMode(.defaultMode, 1, false)
                 if result == .finished { break }
             }
-            CFRunLoopRemoveSource(loop, source, .defaultMode)
+            CFRunLoopRemoveSource(loop, threadSource, .defaultMode)
             finished.signal()
         }
         thread.name = "ActionFlow.KeyboardInterceptor"
