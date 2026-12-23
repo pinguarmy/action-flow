@@ -13,9 +13,15 @@ enum AppLocalization {
         return Bundle.preferredLocalizations(from: supportedLanguages).first ?? supportedLanguages[0]
     }()
 
-    /// The installed app contains the tables itself. Unbundled builds have them in the package's bundle.
+    /// The app contains the tables itself. Tests and `swift run` have them in the package's bundle, whose
+    /// accessor would leave the path of the build folder in a release.
     private static let table: Bundle = {
-        for bundle in [Bundle.main, .module] {
+        #if DEBUG
+        let bundles = [Bundle.main, .module]
+        #else
+        let bundles = [Bundle.main]
+        #endif
+        for bundle in bundles {
             // The package manager builds folders with lowercase names.
             for name in [language, language.lowercased()] {
                 if let url = bundle.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: name),
