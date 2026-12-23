@@ -13,7 +13,7 @@ ActionFlow executes desktop actions from rules you enable, using your user accou
 
 Enable only rules you understand. Shell scripts can read, modify or delete files; links and scripts may access the network; menu commands can invoke destructive operations. Importing a configuration is not a security review.
 
-The app checks permissions, session state and target identity before execution, and continues checking focus during sensitive actions. Sleep and session changes pause automation until you resume it. These checks cannot make event delivery fully atomic or undo earlier effects.
+The app checks permissions, session state and target identity before execution, and continues checking focus during sensitive actions. Sleep and session changes stop the running chain and pause automation until you resume it. You can let automation continue by itself once the desktop is unlocked again; that option starts off. These checks cannot make event delivery fully atomic or undo earlier effects.
 
 Pause and stop controls are available in the menu bar. Scripts have time and process-group limits, but a malicious script may launch other processes. Do not treat these limits as isolation.
 

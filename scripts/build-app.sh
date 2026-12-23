@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+# Optional env: APP_VERSION, APP_BUILD, ARCH (native, arm64 or x86_64), SIGNING_IDENTITY (a
+# Developer ID Application certificate in the keychain; the app is signed ad hoc without one).
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${APP_VERSION:-0.1.0}"
 BUILD="${APP_BUILD:-1}"
@@ -31,7 +33,7 @@ cp "$BIN/ActionFlow" "$APP/Contents/MacOS/ActionFlow"
 cp "$ROOT/Sources/ActionFlowApp/Resources/PrivacyInfo.xcprivacy" "$APP/Contents/Resources/PrivacyInfo.xcprivacy"
 for LANGUAGE in en zh-Hans; do
  mkdir -p "$APP/Contents/Resources/$LANGUAGE.lproj"
- cp "$ROOT/Sources/ActionFlowApp/Resources/$LANGUAGE.lproj/Localizable.strings" "$APP/Contents/Resources/$LANGUAGE.lproj/Localizable.strings"
+ cp "$ROOT/Sources/ActionFlowUI/Resources/$LANGUAGE.lproj/Localizable.strings" "$APP/Contents/Resources/$LANGUAGE.lproj/Localizable.strings"
 done
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -62,6 +64,11 @@ if [ -f "$ROOT/assets/ActionFlow.icns" ]; then
  /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string ActionFlow' "$APP/Contents/Info.plist" 2>/dev/null || true
 fi
 strip -x "$APP/Contents/MacOS/ActionFlow"
-codesign --force --sign - "$APP"
+if [[ -n "${SIGNING_IDENTITY:-}" ]]; then
+ # The hardened runtime is required for notarization. Scripts may control other apps, with their consent.
+ codesign --force --options runtime --timestamp --entitlements "$ROOT/scripts/ActionFlow.entitlements" --sign "$SIGNING_IDENTITY" "$APP"
+else
+ codesign --force --sign - "$APP"
+fi
 EXPECTED_ARCH="$ARCH" bash "$ROOT/scripts/check-bundle.sh" "$APP"
-printf '\nBuilt and ad-hoc signed: %s\n' "$APP"
+printf '\nBuilt and signed (%s): %s\n' "${SIGNING_IDENTITY:-ad hoc}" "$APP"

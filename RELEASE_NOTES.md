@@ -15,7 +15,7 @@ This is an ad-hoc-signed Alpha release, without Apple notarization. The in-app g
 ## Unreleased
 
 - Edits save automatically and are flushed when the app quits. The editor shows whether changes are saved.
-- An unfinished draft no longer raises an error or pauses automation; Save lists what to fix.
+- An unfinished edit no longer raises an error or pauses automation: the last valid version of that rule keeps running, all other rules are saved, and the problem is shown next to the field.
 - Menu commands are edited one title per row. The JSON form remains available.
 - Validation errors, rule summaries, conflict warnings, status and activity messages follow the interface language.
 - Single-press shortcut rules keep their key press from reaching the active app. This needs Accessibility permission and can be turned off per rule.
@@ -29,3 +29,9 @@ This is an ad-hoc-signed Alpha release, without Apple notarization. The in-app g
 - New window layouts: left, center and right third, left and right two thirds (top to bottom on portrait displays), and Move to previous display, with a Window thirds template.
 - Configurations that use the new layouts are saved as schema 2, which 0.1.0 Alpha 7 and earlier cannot open; all other configurations stay readable by older versions.
 - Window layout errors are shown in the interface language.
+- Automation can continue by itself after sleep or a session change (off by default).
+- One trackpad scroll gesture triggers a scroll rule once, and slight movements are ignored.
+- Rules that were skipped, because they waited too long or the active app changed, appear in the activity list.
+- Snapshots can be deleted. The limit is 10.
+- Window, menu and text actions no longer block the interface while another app is slow to respond.
+- Files written by this version contain `resumeAfterInterruption`, which older versions ignore.

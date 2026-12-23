@@ -2,9 +2,11 @@
 # One-shot release packager: native arm64 then cross x86_64 app ZIP/DMG plus CLI binaries.
 # Run once per release, after the source freeze, from a fully committed tree on an Apple
 # Silicon host. Never overwrites existing outputs, never deletes user paths, never runs
-# the app or CLI, and never grants permissions or uploads anything.
+# the app or CLI, and never grants permissions. Nothing is uploaded unless NOTARY_PROFILE is set.
 # Required env: APP_BUILD (positive integer), RELEASE_SUFFIX (for example -alpha.6).
 # Optional env: APP_VERSION (default 0.1.0, numeric x.y.z).
+# SIGNING_IDENTITY signs with that Developer ID certificate instead of ad hoc. NOTARY_PROFILE, a
+# keychain profile made with `xcrun notarytool store-credentials`, also has Apple notarize the result.
 # RELEASE_FINAL=1 is the only way to package without a suffix (a final release); it must be set
 # explicitly and cannot be combined with RELEASE_SUFFIX. Without it an empty suffix is refused.
 # Also driven by .github/workflows/release.yml, which runs it on a macos-15 arm64 runner.
@@ -23,6 +25,9 @@ if [[ "$FINAL" == 1 ]]; then
 else
  [[ -n "$SUFFIX" && "$SUFFIX" =~ ^-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*$ ]] || { printf 'RELEASE_SUFFIX is required, for example -alpha.6 (set RELEASE_FINAL=1 for a final release without suffix)\n' >&2; exit 2; }
 fi
+IDENTITY="${SIGNING_IDENTITY:-}"
+NOTARY="${NOTARY_PROFILE:-}"
+[[ -z "$NOTARY" || -n "$IDENTITY" ]] || { printf 'NOTARY_PROFILE needs SIGNING_IDENTITY\n' >&2; exit 2; }
 # Native arm64 build comes first, so the host must be Apple Silicon. Intel is cross-built.
 [[ "$(uname -m)" == arm64 ]] || { printf 'Unsupported host architecture: only arm64 Apple Silicon hosts can run this packaging order\n' >&2; exit 2; }
 NAME="ActionFlow-$VERSION$SUFFIX"
@@ -65,13 +70,28 @@ package_arch() {
  local A="$1"
  local APP="$DIST/ActionFlow.app"
  local ZIP="$DIST/$NAME-macos-$A.zip"
- # CLI: stage a copy, ad-hoc sign it only if unsigned (cross builds are unsigned), then publish.
+ # CLI: stage a copy and sign it.
  local CLI_STAGE="$STAGE/cli-$A"
  ditto "$(bin_path "$A")/actionflow-cli" "$CLI_STAGE"
  strip -x "$CLI_STAGE"
- codesign --force --sign - "$CLI_STAGE"
+ if [[ -n "$IDENTITY" ]]; then
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$CLI_STAGE"
+ else
+  codesign --force --sign - "$CLI_STAGE"
+ fi
  codesign --verify "$CLI_STAGE"
  [[ "$(lipo -archs "$CLI_STAGE")" == "$A" ]] || { printf 'CLI architecture mismatch for %s\n' "$A" >&2; exit 1; }
+ if [[ -n "$NOTARY" ]]; then
+  # One submission covers both. Only the app can carry its ticket; the CLI is looked up online.
+  local SUBMISSION="$STAGE/notarize-$A"
+  mkdir "$SUBMISSION"
+  ditto "$APP" "$SUBMISSION/ActionFlow.app"
+  cp "$CLI_STAGE" "$SUBMISSION/actionflow-cli"
+  ditto -c -k "$SUBMISSION" "$SUBMISSION.zip"
+  xcrun notarytool submit "$SUBMISSION.zip" --keychain-profile "$NOTARY" --wait
+  xcrun stapler staple "$APP"
+  spctl --assess --type execute --verbose "$APP"
+ fi
  ln "$CLI_STAGE" "$DIST/$CLI-macos-$A"
  # ZIP: ditto cannot atomically refuse an existing name, so zip in staging and hardlink-publish.
  local ZIP_STAGE="$STAGE/app-$A.zip"
@@ -90,12 +110,12 @@ package_arch() {
  printf 'Packaged %s: cli, zip, dmg\n' "$A"
 }
 # 1. Native arm64 build; save the app so dist can be restored after the Intel build.
-APP_VERSION="$VERSION" APP_BUILD="$BUILD" ARCH=native bash "$ROOT/scripts/build-app.sh" release
+APP_VERSION="$VERSION" APP_BUILD="$BUILD" ARCH=native SIGNING_IDENTITY="$IDENTITY" bash "$ROOT/scripts/build-app.sh" release
 SAVED_ARM="$STAGE/arm64.app"
 ditto "$DIST/ActionFlow.app" "$SAVED_ARM"
 package_arch arm64
 # 2. Cross x86_64 build reuses the same dist app path.
-APP_VERSION="$VERSION" APP_BUILD="$BUILD" ARCH=x86_64 bash "$ROOT/scripts/build-app.sh" release
+APP_VERSION="$VERSION" APP_BUILD="$BUILD" ARCH=x86_64 SIGNING_IDENTITY="$IDENTITY" bash "$ROOT/scripts/build-app.sh" release
 package_arch x86_64
 restore_arm
 # Extra hashes cover the ZIPs and CLI binaries by basename, created no-clobber like the DMG shas.

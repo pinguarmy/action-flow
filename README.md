@@ -9,7 +9,7 @@ A native macOS automation app. Connect shortcuts, mouse input, scrolling, applic
 - Trigger rules with shortcuts, double-press shortcuts, mouse buttons, scrolling, app activation, launch or exit, and timers.
 - Combine window layouts (halves, quarters, thirds and two thirds, centering, moving between displays), keyboard shortcuts, text insertion, application menu commands, app and URL opening, delays, notifications and optional shell scripts.
 - Organize rules with search, groups, templates, conflict warnings, action previews, execution progress, pause and cancellation.
-- Edits save automatically; a draft that is not valid yet stays in the editor without pausing automation.
+- Edits save automatically. A rule that is not valid yet keeps running in its last valid version until you finish it.
 - Store rules as local JSON, with import, export, backups and snapshot recovery. Imported rules start disabled.
 - Use English or Simplified Chinese, following your system language, including validation and activity messages.
 
@@ -42,18 +42,29 @@ Requires Swift 6 and Xcode Command Line Tools. No third-party package dependenci
 
 ```bash
 swift build
-swift run ActionFlowChecks
+swift test
 bash scripts/check-cli.sh
-bash scripts/check-runtime.sh
+python3 scripts/check-localization.py
 bash scripts/build-app.sh release
 open dist/ActionFlow.app
 ```
 
-Run `swift test` with a full Xcode environment. To build for Intel, use `ARCH=x86_64 bash scripts/build-app.sh release`.
+`swift test` needs a full Xcode installation; it never sends input to the desktop. `ACTIONFLOW_LANGUAGE=zh-Hans` runs it in Chinese, and `ACTIONFLOW_RENDER_DIRECTORY=<folder>` keeps pictures of the interface. To build for Intel, use `ARCH=x86_64 bash scripts/build-app.sh release`.
+
+| Module | Contents |
+| --- | --- |
+| `ActionFlowCore` | Rules, validation, scheduling, configuration files. Foundation only. |
+| `ActionFlowRuntime` | Input observation, permissions and running actions. |
+| `ActionFlowUI` | The app's model, views and translations. |
+| `ActionFlowApp`, `ActionFlowCLI` | The two executables. |
 
 ## Release
 
-Push a tag such as `v0.1.0-alpha.8` (or `v0.1.0` for a final release). The Release workflow runs the tests, packages both architectures with `scripts/package-release.sh`, checks the archives, disk images and CLI on Apple Silicon and Intel, and creates a draft release with the files attached. Review the notes and publish the draft yourself. Pushes that change the packaging scripts run the same steps as a dry run without creating a release.
+Push a tag such as `v0.1.0-alpha.8` (or `v0.1.0` for a final release). The Release workflow runs the tests, packages both architectures with `scripts/package-release.sh`, checks the archives, disk images and CLI on Apple Silicon and Intel, and creates a draft release with the files attached. Review the notes and publish the draft yourself.
+
+Releases are signed ad hoc unless the repository has the secrets `DEVELOPER_ID_CERTIFICATE_BASE64` and `DEVELOPER_ID_CERTIFICATE_PASSWORD` (a Developer ID Application certificate as `.p12`). `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID` and `NOTARY_PASSWORD` (an app-specific password) also have Apple notarize them. Locally, set `SIGNING_IDENTITY` and `NOTARY_PROFILE` for `scripts/package-release.sh`.
+
+Pushes that change the packaging scripts run the same steps as a dry run without creating a release.
 
 ## Configuration compatibility
 
