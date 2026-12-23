@@ -472,7 +472,7 @@ struct RuleEditor: View {
 
     /// Compact saved/unsaved state. Truncates before the footer buttons shrink.
     private var saveStateIndicator: some View {
-        let blocked = !model.session.issues.isEmpty && model.session.hasUnsavedChanges
+        let blocked = !model.session.issues.isEmpty
         let text: String
         let symbol: String?
         if blocked {

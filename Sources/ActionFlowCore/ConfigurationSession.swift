@@ -32,7 +32,7 @@ public final class ConfigurationSession {
 
     /// The draft. Changing it schedules a `commit`.
     public var rules: [AutomationRule] {
-        didSet { if rules != applied.rules { scheduleCommit() } }
+        didSet { if rules != applied.rules { scheduleCommit() } else { issues = [] } }
     }
     public private(set) var applied: Configuration {
         didSet { if applied != oldValue { onAppliedChange?(applied) } }

@@ -53,6 +53,19 @@ final class ConfigurationSessionTests: XCTestCase {
         XCTAssertEqual(try saved(url).rules, session.rules)
     }
 
+    func testTakingAnUnfinishedEditBackClearsItsIssues() async throws {
+        var rule = AutomationRule.exampleRules[0]
+        rule.enabled = true
+        let session = ConfigurationSession(url: try makeURL(), initialRules: [rule])
+        XCTAssertEqual(session.rules, [rule])
+        session.rules[0].trigger.modifiers = []
+        try session.commit()
+        XCTAssertFalse(session.issues.isEmpty)
+        session.rules[0] = rule
+        XCTAssertTrue(session.issues.isEmpty)
+        XCTAssertFalse(session.hasUnsavedChanges)
+    }
+
     func testProblemsOfTheWholeConfigurationAreReportedAndStoreNothing() async throws {
         let url = try makeURL()
         let session = ConfigurationSession(url: url)
