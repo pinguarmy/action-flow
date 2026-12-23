@@ -8,7 +8,7 @@ final class ActionExecutorTests: XCTestCase {
     private func makeExecutor(foreground: pid_t? = 101) -> ActionExecutor {
         ActionExecutor(isSessionAvailable: { true }, foregroundProcessIdentifier: { foreground })
     }
-    private func progress(_ index: Int, of count: Int, _ kind: ActionKind = .delay, _ phase: ExecutionPhase) -> ExecutionProgress {
+    private func progress(_ index: Int, of count: Int, _ phase: ExecutionPhase, _ kind: ActionKind = .delay) -> ExecutionProgress {
         ExecutionProgress(actionIndex: index, actionCount: count, kind: kind, phase: phase, completedActions: phase == .completed ? index : index - 1)
     }
 
@@ -110,7 +110,7 @@ final class ActionExecutorTests: XCTestCase {
             try await makeExecutor().execute([.delay(), AutomationAction(.shellScript("exit 7")), .delay()], allowsScripts: true) { events.append($0) }
         }
         XCTAssertNotNil(failed)
-        XCTAssertEqual(events.suffix(2), [progress(2, of: 3, .shellScript, .running), progress(2, of: 3, .shellScript, .failed)])
+        XCTAssertEqual(events.suffix(2), [progress(2, of: 3, .running, .shellScript), progress(2, of: 3, .failed, .shellScript)])
         // Progress must never carry the content of an action.
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(events), as: UTF8.self).contains("exit 7"))
     }
