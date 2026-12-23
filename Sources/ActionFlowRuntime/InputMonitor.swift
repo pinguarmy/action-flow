@@ -45,10 +45,7 @@ final class InputMonitor {
     /// The keyboard mode requested when the taps were created. A failed active tap falls back to
     /// listen-only without being retried until this request changes.
     private var keyboardRequestedActive = false
-    private var keyboardTap: CFMachPort?
-    private var keyboardSource: CFRunLoopSource?
-    private var pointerTap: CFMachPort?
-    private var pointerSource: CFRunLoopSource?
+    private var taps: [ListenOnlyTap] = []
     private let interceptor = KeyboardInterceptor()
     /// The newest snapshot from the owner; handed to the interceptor when it starts.
     private var latestSnapshot = InterceptionSnapshot.blocked
@@ -60,8 +57,6 @@ final class InputMonitor {
     private static let inputKinds: TriggerInterest = [.keyboard, .mouseButtons, .scroll]
     private static let maximumTimeoutReenables = 3
     private static let timeoutReenableWindow: TimeInterval = 60
-
-    private enum TapError: Error { case creation, runLoop }
 
     /// Observes only the event types the given interest needs. Recreates the taps when the input
     /// interest or the wanted keyboard mode (active needs `.shortcutInterception` and Accessibility)
@@ -83,38 +78,22 @@ final class InputMonitor {
         var pointerTypes: [CGEventType] = []
         if wanted.contains(.mouseButtons) { pointerTypes.append(contentsOf: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) }
         if wanted.contains(.scroll) { pointerTypes.append(.scrollWheel) }
-        var keyboard: (tap: CFMachPort, source: CFRunLoopSource)?
-        var pointer: (tap: CFMachPort, source: CFRunLoopSource)?
-        var keyboardActive = false
+        let keyboardActive = wantsActiveKeyboard && startInterceptor()
         do {
-            if wanted.contains(.keyboard) {
-                if wantsActiveKeyboard && startInterceptor() {
-                    keyboardActive = true
-                } else {
-                    keyboard = try makeTap(types: [.keyDown])
-                }
-            }
-            if !pointerTypes.isEmpty { pointer = try makeTap(types: pointerTypes) }
+            var taps: [ListenOnlyTap] = []
+            if wanted.contains(.keyboard) && !keyboardActive { taps.append(try ListenOnlyTap(types: [.keyDown], monitor: self)) }
+            if !pointerTypes.isEmpty { taps.append(try ListenOnlyTap(types: pointerTypes, monitor: self)) }
+            self.taps = taps
         } catch {
             // All or nothing: a partial monitor would silently miss triggers. tick() retries.
-            if keyboardActive { interceptor.stop() }
-            if let keyboard { CFMachPortInvalidate(keyboard.tap) }
-            if let pointer { CFMachPortInvalidate(pointer.tap) }
-            if (error as? TapError) == .runLoop {
+            interceptor.stop()
+            if (error as? ListenOnlyTap.CreationError) == .runLoop {
                 onStatus?("Could not attach the input monitor to the main run loop.")
             } else {
                 onStatus?("macOS could not create the input monitor. Check Input Monitoring permission. Secure input can hide keyboard events.")
             }
             return
         }
-        keyboardTap = keyboard?.tap
-        keyboardSource = keyboard?.source
-        pointerTap = pointer?.tap
-        pointerSource = pointer?.source
-        for source in [keyboardSource, pointerSource].compactMap({ $0 }) {
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        }
-        for tap in [keyboardTap, pointerTap].compactMap({ $0 }) { CGEvent.tapEnable(tap: tap, enable: true) }
         interest = wanted
         keyboardRequestedActive = wantsActiveKeyboard
         interceptsShortcuts = keyboardActive
@@ -148,34 +127,9 @@ final class InputMonitor {
         interceptor.update(snapshot)
     }
 
-    /// A listen-only tap, appended at the tail. Listen-only taps never delay event delivery.
-    private func makeTap(types: [CGEventType]) throws -> (tap: CFMachPort, source: CFRunLoopSource) {
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap,
-                                         place: .tailAppendEventTap,
-                                         options: .listenOnly, eventsOfInterest: mask,
-                                         callback: actionFlowInputCallback,
-                                         userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            throw TapError.creation
-        }
-        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-            CFMachPortInvalidate(tap)
-            throw TapError.runLoop
-        }
-        return (tap: tap, source: source)
-    }
-
     func stop() {
         interceptor.stop()
-        for tap in [keyboardTap, pointerTap].compactMap({ $0 }) { CGEvent.tapEnable(tap: tap, enable: false) }
-        for source in [keyboardSource, pointerSource].compactMap({ $0 }) {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-        }
-        for tap in [keyboardTap, pointerTap].compactMap({ $0 }) { CFMachPortInvalidate(tap) }
-        keyboardSource = nil
-        keyboardTap = nil
-        pointerSource = nil
-        pointerTap = nil
+        taps = []
         running = false
         interest = []
         scrollGestures = ScrollGestureDetector()
@@ -220,24 +174,46 @@ final class InputMonitor {
         timeoutReenables = timeoutReenables.filter { now - $0 < Self.timeoutReenableWindow }
         guard timeoutReenables.count < Self.maximumTimeoutReenables else { return false }
         timeoutReenables.append(now)
-        for tap in [keyboardTap, pointerTap].compactMap({ $0 }) { CGEvent.tapEnable(tap: tap, enable: true) }
+        taps.forEach { $0.enable() }
         return true
     }
+}
 
-    deinit {
-        interceptor.stop()
-        if let keyboardSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), keyboardSource, .commonModes) }
-        if let pointerSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), pointerSource, .commonModes) }
-        if let keyboardTap { CFMachPortInvalidate(keyboardTap) }
-        if let pointerTap { CFMachPortInvalidate(pointerTap) }
+/// A tap on the main run loop that observes until it is released. Listen-only taps never delay event delivery.
+private final class ListenOnlyTap {
+    enum CreationError: Error { case tap, runLoop }
+
+    private let port: CFMachPort
+
+    /// `monitor` must own the tap.
+    init(types: [CGEventType], monitor: InputMonitor) throws {
+        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        guard let port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: mask,
+                                           callback: actionFlowInputCallback, userInfo: Unmanaged.passUnretained(monitor).toOpaque()) else {
+            throw CreationError.tap
+        }
+        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
+            CFMachPortInvalidate(port)
+            throw CreationError.runLoop
+        }
+        self.port = port
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        enable()
     }
+
+    /// Also undoes macOS disabling the tap after a timeout.
+    func enable() { CGEvent.tapEnable(tap: port, enable: true) }
+
+    /// Invalidating the port removes its source from the run loop.
+    deinit { CFMachPortInvalidate(port) }
 }
 
 /// Callback of the listen-only taps on the main run loop. Always passes the event through.
 private func actionFlowInputCallback(_ proxy: CGEventTapProxy, _ type: CGEventType,
                                        _ event: CGEvent, _ userInfo: UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
     if let userInfo {
-        // Both taps are attached exclusively to the main run loop.
+        // The taps are attached exclusively to the main run loop, so nothing leaves the main thread.
+        nonisolated(unsafe) let userInfo = userInfo, event = event
         MainActor.assumeIsolated {
             Unmanaged<InputMonitor>.fromOpaque(userInfo).takeUnretainedValue().receive(type, event: event)
         }
