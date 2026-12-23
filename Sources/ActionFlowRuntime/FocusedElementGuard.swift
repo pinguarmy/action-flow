@@ -64,7 +64,7 @@ enum AXFocus {
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
             throw FocusedElementError.unavailable
         }
-        let element = unsafeBitCast(value, to: AXUIElement.self)
+        let element = unsafeDowncast(value, to: AXUIElement.self)
         var elementPID: pid_t = 0
         guard AXUIElementGetPid(element, &elementPID) == .success, elementPID == pid,
               AXUIElementSetMessagingTimeout(element, AccessibilityActor.messagingTimeout) == .success else {

@@ -23,7 +23,8 @@ public enum ConfigurationLeaseError: LocalizableError, Equatable, Sendable {
 
 /// A lifetime, cooperative single-writer lease. It never reads or writes configuration contents.
 /// The stable lock file is never removed, so later instances cannot lock a replacement inode.
-public final class ConfigurationLease {
+/// `stateLock` guards the descriptor, so it can be released from any thread.
+public final class ConfigurationLease: @unchecked Sendable {
     private let stateLock = NSLock()
     private var descriptor: Int32
 

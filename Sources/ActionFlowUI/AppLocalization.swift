@@ -16,7 +16,11 @@ enum AppLocalization {
     /// The installed app contains the tables itself. Unbundled builds have them in the package's bundle.
     private static let table: Bundle = {
         for bundle in [Bundle.main, .module] {
-            if let path = bundle.path(forResource: language, ofType: "lproj"), let table = Bundle(path: path) { return table }
+            // The package manager builds folders with lowercase names.
+            for name in [language, language.lowercased()] {
+                if let url = bundle.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: name),
+                   let table = Bundle(url: url.deletingLastPathComponent()) { return table }
+            }
         }
         return .main
     }()

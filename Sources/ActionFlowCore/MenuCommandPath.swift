@@ -17,7 +17,7 @@ public struct MenuCommandPath: Equatable, Sendable {
         guard (Self.minimumSegments...Self.maximumSegments).contains(segments.count) else {
             throw MenuCommandPathError.segmentCount
         }
-        guard segments.reduce(0) { $0 + $1.utf8.count } <= Self.maximumPathUTF8Bytes else {
+        guard segments.reduce(0, { $0 + $1.utf8.count }) <= Self.maximumPathUTF8Bytes else {
             throw MenuCommandPathError.pathTooLong
         }
         self.segments = segments

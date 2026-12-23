@@ -172,7 +172,7 @@ final class AXMenuCommandProvider: MenuCommandProvider {
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
             throw MenuCommandError.unavailable
         }
-        let menuBar = unsafeBitCast(value, to: AXUIElement.self)
+        let menuBar = unsafeDowncast(value, to: AXUIElement.self)
         // The bar element is a fresh AX reference; bound its queries as well.
         guard AXUIElementSetMessagingTimeout(menuBar, AccessibilityActor.messagingTimeout) == .success else {
             throw MenuCommandError.unavailable
@@ -223,7 +223,7 @@ final class AXMenuCommandProvider: MenuCommandProvider {
 
     private func axElement(_ node: AnyObject) throws -> AXUIElement {
         guard CFGetTypeID(node) == AXUIElementGetTypeID() else { throw MenuCommandError.unavailable }
-        return unsafeBitCast(node, to: AXUIElement.self)
+        return unsafeDowncast(node, to: AXUIElement.self)
     }
 
     private func ownerPID(of element: AXUIElement) throws -> pid_t {
@@ -255,7 +255,7 @@ final class AXMenuCommandProvider: MenuCommandProvider {
             guard let raw = CFArrayGetValueAtIndex(value, index) else { throw MenuCommandError.unavailable }
             let child = Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue()
             guard CFGetTypeID(child) == AXUIElementGetTypeID() else { throw MenuCommandError.unavailable }
-            let element = unsafeBitCast(child, to: AXUIElement.self)
+            let element = unsafeDowncast(child, to: AXUIElement.self)
             guard AXUIElementSetMessagingTimeout(element, AccessibilityActor.messagingTimeout) == .success,
                   (try? ownerPID(of: element)) == pid else { throw MenuCommandError.unexpectedProcess }
             children.append(element)

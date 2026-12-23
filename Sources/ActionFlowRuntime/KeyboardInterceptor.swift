@@ -165,6 +165,8 @@ final class KeyboardInterceptor: @unchecked Sendable {
 
         let ready = DispatchSemaphore(value: 0)
         let finished = DispatchSemaphore(value: 0)
+        // Core Foundation ports and sources may be used from any thread.
+        nonisolated(unsafe) let tap = tap, source = source
         let thread = Thread {
             let loop = CFRunLoopGetCurrent()
             context.runLoop = loop
